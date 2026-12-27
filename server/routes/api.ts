@@ -332,7 +332,7 @@ router.post('/portal/book', (req, res) => {
   });
 });
 
-router.patch('/appointments/:id', (req, res) => {
+router.patch('/appointments/:id', async (req, res) => {
   const updateSchema = z.object({
     doctorId: z.string().min(1).optional(),
     consultationType: z.string().trim().min(2).max(120).optional(),
@@ -346,6 +346,9 @@ router.patch('/appointments/:id', (req, res) => {
     res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid appointment update.' });
     return;
   }
+
+  const dbBefore = getDb();
+  const previous = dbBefore.appointments.find((a) => a.id === req.params.id);
   const role = parseRole(req.header('x-demo-role'));
   const result = updateAppointment(req.params.id, parsed.data, role);
   if (result.error || !result.appointment) {
@@ -354,7 +357,78 @@ router.patch('/appointments/:id', (req, res) => {
     });
     return;
   }
-  res.json({ appointment: result.appointment });
+
+  const updated = result.appointment;
+  const rescheduled = Boolean(
+    previous &&
+      (previous.date !== updated.date ||
+        previous.time !== updated.time ||
+        previous.doctorId !== updated.doctorId)
+  );
+  const cancelled = Boolean(
+    previous && previous.status !== 'Cancelled' && updated.status === 'Cancelled'
+  );
+
+  let whatsappNotification: { attempted: boolean; delivered: boolean; note: string } | undefined;
+
+  if (rescheduled || cancelled) {
+    const db = getDb();
+    const patient = db.patients.find((p) => p.id === updated.patientId);
+    const doctor = db.doctors.find((d) => d.id === updated.doctorId);
+    const settings = db.settings;
+
+    if (patient && patient.phone) {
+      const doctorName = doctor?.fullName || 'our doctor';
+      const message = rescheduled
+        ? `Hello ${patient.fullName}, your appointment at ${settings.clinicName} has been rescheduled.\n\n- ID: ${updated.id}\n- Doctor: ${doctorName}\n- Service: ${updated.consultationType}\n- New Date: ${updated.date}\n- New Time: ${updated.time}\n- Clinic: ${settings.address}, ${settings.city}\n\nPlease reply or call ${settings.phone} if you need to adjust this time.`
+        : `Hello ${patient.fullName}, your appointment (${updated.id}) with ${doctorName} on ${updated.date} at ${updated.time} has been cancelled.\n\nIf you would like to rebook, simply reply here or call ${settings.phone}.`;
+
+      const waStatus = getWhatsAppStatus();
+      if (waStatus.mode === 'LIVE') {
+        try {
+          const dispatch = await sendWhatsAppTextMessage(patient.phone, message);
+          upsertWhatsAppOutboundMessage({
+            phone: patient.phone,
+            contactName: patient.fullName,
+            text: message,
+            role,
+            senderName: 'EyeCare AI (Notification)',
+          });
+          whatsappNotification = {
+            attempted: true,
+            delivered: dispatch.delivered,
+            note: 'Patient notified on WhatsApp.',
+          };
+          console.log(
+            `[WhatsApp notify] ${rescheduled ? 'Reschedule' : 'Cancel'} alert sent for ${updated.id} to ${patient.phone}`
+          );
+        } catch (notifyErr) {
+          const errMsg = notifyErr instanceof Error ? notifyErr.message : 'WhatsApp delivery failed.';
+          console.error('[WhatsApp notify] Failed:', errMsg);
+          whatsappNotification = {
+            attempted: true,
+            delivered: false,
+            note: 'Updated, but WhatsApp alert could not be delivered (patient may be outside the 24h chat window or not a verified test recipient).',
+          };
+        }
+      } else {
+        upsertWhatsAppOutboundMessage({
+          phone: patient.phone,
+          contactName: patient.fullName,
+          text: `[DEMO Notification] ${message}`,
+          role,
+          senderName: 'EyeCare AI (DEMO)',
+        });
+        whatsappNotification = {
+          attempted: false,
+          delivered: false,
+          note: 'Notification logged in DEMO WhatsApp Inbox.',
+        };
+      }
+    }
+  }
+
+  res.json({ appointment: updated, whatsappNotification });
 });
 
 // Settings

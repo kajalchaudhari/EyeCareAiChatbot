@@ -247,12 +247,14 @@ export function AppointmentsView({
 
   const handleStatusChange = async (apt: Appointment, status: AppointmentStatus) => {
     try {
-      await apiClient.updateAppointment(apt.id, { status });
+      const res = await apiClient.updateAppointment(apt.id, { status });
       await onRefresh();
+      const notifyNote = res.whatsappNotification ? ` ${res.whatsappNotification.note}` : '';
       showToast(
         status === 'Cancelled'
-          ? `Appointment ${apt.id} cancelled — slot ${formatTime12h(apt.time)} released.`
-          : `Updated ${apt.id} to ${status}.`
+          ? `Appointment ${apt.id} cancelled — slot ${formatTime12h(apt.time)} released.${notifyNote}`
+          : `Updated ${apt.id} to ${status}.${notifyNote}`,
+        res.whatsappNotification?.attempted && !res.whatsappNotification.delivered ? 'info' : 'success'
       );
       if (selectedApt?.id === apt.id) {
         setSelectedApt({ ...apt, status });
@@ -267,13 +269,17 @@ export function AppointmentsView({
     if (!rescheduleTarget || !resDate || !resTime) return;
     setSaving(true);
     try {
-      await apiClient.updateAppointment(rescheduleTarget.id, {
+      const res = await apiClient.updateAppointment(rescheduleTarget.id, {
         date: resDate,
         time: resTime,
         status: 'Confirmed',
       });
       await onRefresh();
-      showToast(`Rescheduled ${rescheduleTarget.id} to ${formatShortDate(resDate)} at ${formatTime12h(resTime)}.`);
+      const notifyNote = res.whatsappNotification ? ` ${res.whatsappNotification.note}` : '';
+      showToast(
+        `Rescheduled ${rescheduleTarget.id} to ${formatShortDate(resDate)} at ${formatTime12h(resTime)}.${notifyNote}`,
+        res.whatsappNotification?.attempted && !res.whatsappNotification.delivered ? 'info' : 'success'
+      );
       setRescheduleTarget(null);
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Reschedule failed.', 'error');

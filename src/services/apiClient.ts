@@ -164,7 +164,10 @@ export const apiClient = {
     id: string,
     payload: Partial<Pick<Appointment, 'doctorId' | 'consultationType' | 'date' | 'time' | 'status' | 'notes'>>
   ) =>
-    request<{ appointment: Appointment }>(`/api/appointments/${encodeURIComponent(id)}`, {
+    request<{
+      appointment: Appointment;
+      whatsappNotification?: { attempted: boolean; delivered: boolean; note: string };
+    }>(`/api/appointments/${encodeURIComponent(id)}`, {
       method: 'PATCH',
       body: JSON.stringify(payload),
     }),
