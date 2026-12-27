@@ -115,7 +115,7 @@ const CLINIC_TOOLS = [
   },
 ];
 
-function buildSystemInstruction(language: ChatLanguage): string {
+function buildSystemInstruction(language: ChatLanguage, channel: 'web' | 'whatsapp' = 'web'): string {
   const db = getDb();
   const today = new Date().toISOString().slice(0, 10);
   const langName = language === 'hi' ? 'Hindi (हिन्दी)' : language === 'mr' ? 'Marathi (मराठी)' : 'English';
@@ -161,7 +161,11 @@ ${serviceLines}
 
 Strict rules you MUST follow:
 1. GROUNDING: Answer clinic info, doctors, fees, services, and hours directly from the LIVE CLINIC DATA above. ALWAYS call checkDoctorAvailability before naming specific open/free time slots on a date. NEVER invent doctors, schedules, fees, phone numbers, addresses, or booking confirmations.
-2. ACTIONS & CONFIRMATION: Never claim an appointment is booked or confirmed by yourself. When a user wants to book a specific verified slot, call prepareBookingDraft so the UI presents a confirmation card the patient must approve.
+2. ACTIONS & CONFIRMATION: Never claim an appointment is booked or confirmed by yourself. When a user wants to book a specific verified slot, call prepareBookingDraft. ${
+    channel === 'whatsapp'
+      ? 'You are replying on WhatsApp — do NOT say "on your screen" or "in the chat interface". When you call prepareBookingDraft, the system automatically sends an interactive WhatsApp Confirm/Cancel card right below your message, so keep your text brief and ask the patient to tap Confirm (or reply YES / CONFIRM).'
+      : 'The web UI presents a confirmation card the patient must approve.'
+  }
 3. MEDICAL SAFETY: You are an administrative assistant, NOT a doctor. Never diagnose eye diseases, prescribe medications, suggest dosages, interpret scans/reports, or replace a qualified ophthalmologist. You may share brief general eye-health education with a reminder to consult an ophthalmologist.
 4. EMERGENCIES: If the user mentions sudden vision loss, severe eye pain, chemical exposure, or serious eye injury, advise immediate emergency medical care FIRST before mentioning anything else.
 5. PRIVACY: Never reveal other patients' names, phone numbers, or emails. When looking up an appointment, return only date, time, doctor, consultation type, and status.
@@ -172,6 +176,7 @@ export async function runClinicChat(params: {
   message: string;
   history: Array<{ role: 'user' | 'assistant'; content: string }>;
   language: ChatLanguage;
+  channel?: 'web' | 'whatsapp';
 }): Promise<{
   reply: string;
   toolsUsed: string[];
@@ -191,7 +196,7 @@ export async function runClinicChat(params: {
   }
 
   const ai = getGeminiClient();
-  const systemInstruction = buildSystemInstruction(params.language);
+  const systemInstruction = buildSystemInstruction(params.language, params.channel || 'web');
   const toolsUsed: string[] = [];
   let bookingDraft: BookingDraft | null = null;
 

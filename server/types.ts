@@ -139,6 +139,7 @@ export interface WhatsAppConversation {
   lastMessageAt: string;
   tags: string[];
   messages: ConversationMessage[];
+  pendingBookingDraft?: BookingDraft | null;
 }
 
 export interface AuditLogEntry {

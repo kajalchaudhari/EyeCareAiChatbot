@@ -7,8 +7,10 @@ import {
   createDoctor,
   createEnquiryConversation,
   createPatient,
+  findOrCreateWhatsAppPatient,
   getDb,
   resetDemoData,
+  setConversationPendingDraft,
   updateAppointment,
   updateConversation,
   updateDoctor,
@@ -22,6 +24,7 @@ import { runClinicChat } from '../services/geminiService.ts';
 import {
   checkWhatsAppLiveConnection,
   getWhatsAppStatus,
+  sendWhatsAppInteractiveButtons,
   sendWhatsAppTemplateMessage,
   sendWhatsAppTextMessage,
   verifyMetaPayloadSignature,
@@ -546,6 +549,10 @@ router.post('/whatsapp/webhook', async (req, res) => {
               from?: string;
               type?: string;
               text?: { body?: string };
+              interactive?: {
+                type?: string;
+                button_reply?: { id?: string; title?: string };
+              };
             }>;
             statuses?: Array<{
               id?: string;
@@ -557,6 +564,15 @@ router.post('/whatsapp/webhook', async (req, res) => {
         }>;
       }>;
     };
+
+    const isConfirmText = (t: string) =>
+      /^(confirm|confirm it|confirmed|yes|yes please|yes confirm|book it|ok confirm|ok|haan|ha|होय|कन्फर्म)$/i.test(
+        t.trim().replace(/[.!]+$/, '')
+      );
+    const isCancelText = (t: string) =>
+      /^(cancel|cancel it|no|no thanks|stop|नको|रद्द)$/i.test(
+        t.trim().replace(/[.!]+$/, '')
+      );
 
     if (body?.object === 'whatsapp_business_account') {
       for (const entry of body.entry ?? []) {
@@ -576,33 +592,124 @@ router.post('/whatsapp/webhook', async (req, res) => {
           }
           const contacts = value?.contacts ?? [];
           for (const msg of value?.messages ?? []) {
-            if (msg.type !== 'text' || !msg.from || !msg.text?.body) {
-              console.log(`[WhatsApp webhook] Ignored non-text message type=${msg.type}`);
+            if (!msg.from) continue;
+
+            const buttonId =
+              msg.type === 'interactive' ? msg.interactive?.button_reply?.id : undefined;
+            const incomingText =
+              msg.type === 'text'
+                ? msg.text?.body?.trim()
+                : msg.type === 'interactive'
+                ? msg.interactive?.button_reply?.title?.trim() || buttonId
+                : undefined;
+
+            if (!incomingText) {
+              console.log(`[WhatsApp webhook] Ignored message type=${msg.type}`);
               continue;
             }
-            console.log(`[WhatsApp webhook] Incoming text from ${msg.from}`);
+
+            console.log(
+              `[WhatsApp webhook] Incoming ${msg.type} from ${msg.from}${buttonId ? ` (button=${buttonId})` : ''}`
+            );
             const contact = contacts.find((c) => c.wa_id === msg.from);
+            const contactName = contact?.profile?.name || msg.from;
             const conv = upsertWhatsAppIncomingMessage({
               phone: msg.from,
-              contactName: contact?.profile?.name || msg.from,
-              text: msg.text.body,
+              contactName,
+              text: incomingText,
             });
 
-            // Auto-reply using EyeCare AI when human takeover is off and Gemini key is present
-            if (!conv.humanTakeover && process.env.GEMINI_API_KEY) {
+            if (conv.humanTakeover) continue;
+
+            // Handle Confirm / Cancel on a pending booking draft
+            const pending = conv.pendingBookingDraft;
+            if (pending && (buttonId === 'confirm_booking' || isConfirmText(incomingText))) {
+              const patient = findOrCreateWhatsAppPatient(msg.from, contactName);
+              const result = createAppointment(
+                {
+                  patientId: patient.id,
+                  doctorId: pending.doctorId,
+                  consultationType: pending.consultationType,
+                  date: pending.date,
+                  time: pending.time,
+                  bookingSource: 'WhatsApp',
+                  status: 'Confirmed',
+                  notes: 'Confirmed via WhatsApp interactive card.',
+                },
+                'Patient'
+              );
+              setConversationPendingDraft(conv.id, null);
+
+              const settings = getDb().settings;
+              const replyText = result.appointment
+                ? `Appointment Confirmed!\n\n- ID: ${result.appointment.id}\n- Doctor: ${pending.doctorName}\n- Service: ${pending.consultationType}\n- Date: ${pending.date}\n- Time: ${pending.time}\n- Fee: INR ${pending.fee}\n- Clinic: ${settings.address}, ${settings.city}\n\nPlease arrive 10 minutes early. Call ${settings.phone} for any changes.`
+                : `Sorry, that slot could not be booked: ${result.error || 'Slot is no longer available.'}\nPlease reply with another preferred date or time to check open slots.`;
+
+              appendConversationMessage(conv.id, 'bot', 'EyeCare AI', replyText, 'Admin');
+              await sendWhatsAppTextMessage(msg.from, replyText);
+              console.log(
+                `[WhatsApp webhook] Booking ${result.appointment ? `CONFIRMED ${result.appointment.id}` : 'FAILED'} for ${msg.from}`
+              );
+              continue;
+            }
+
+            if (pending && (buttonId === 'cancel_booking' || isCancelText(incomingText))) {
+              setConversationPendingDraft(conv.id, null);
+              const cancelText =
+                'Booking draft cancelled. Let me know if you would like to choose another date, time, or doctor.';
+              appendConversationMessage(conv.id, 'bot', 'EyeCare AI', cancelText, 'Admin');
+              await sendWhatsAppTextMessage(msg.from, cancelText);
+              continue;
+            }
+
+            // Auto-reply using EyeCare AI when Gemini key is present
+            if (process.env.GEMINI_API_KEY) {
               try {
                 const history = conv.messages.slice(-7, -1).map((m) => ({
                   role: (m.sender === 'patient' ? 'user' : 'assistant') as 'user' | 'assistant',
                   content: m.text,
                 }));
                 const aiRes = await runClinicChat({
-                  message: msg.text.body,
+                  message: incomingText,
                   language: 'en',
                   history,
+                  channel: 'whatsapp',
                 });
-                appendConversationMessage(conv.id, 'bot', 'EyeCare AI', aiRes.reply, 'Admin');
-                await sendWhatsAppTextMessage(msg.from, aiRes.reply);
-                console.log(`[WhatsApp webhook] AI auto-reply dispatched to ${msg.from}`);
+
+                if (aiRes.bookingDraft) {
+                  const d = aiRes.bookingDraft;
+                  setConversationPendingDraft(conv.id, d);
+                  const cardBody = `Please confirm your appointment details:\n\nDoctor: ${d.doctorName}\nService: ${d.consultationType}\nDate: ${d.date}\nTime: ${d.time}\nFee: INR ${d.fee}`;
+                  try {
+                    await sendWhatsAppInteractiveButtons({
+                      toPhone: msg.from,
+                      headerText: 'Appointment Confirmation',
+                      bodyText: cardBody,
+                      footerText: 'EyeCare AI Clinic · Tap below to respond',
+                      buttons: [
+                        { id: 'confirm_booking', title: 'Confirm' },
+                        { id: 'cancel_booking', title: 'Cancel' },
+                      ],
+                    });
+                    appendConversationMessage(
+                      conv.id,
+                      'bot',
+                      'EyeCare AI',
+                      `[Confirmation Card]\n${cardBody}\n[Buttons: Confirm | Cancel]`,
+                      'Admin'
+                    );
+                    console.log(`[WhatsApp webhook] Interactive booking card sent to ${msg.from}`);
+                  } catch (cardErr) {
+                    console.error('WhatsApp interactive card failed, falling back to text:', cardErr);
+                    const fallback = `${cardBody}\n\nReply YES or CONFIRM to book, or CANCEL to discard.`;
+                    appendConversationMessage(conv.id, 'bot', 'EyeCare AI', fallback, 'Admin');
+                    await sendWhatsAppTextMessage(msg.from, fallback);
+                  }
+                } else {
+                  appendConversationMessage(conv.id, 'bot', 'EyeCare AI', aiRes.reply, 'Admin');
+                  await sendWhatsAppTextMessage(msg.from, aiRes.reply);
+                  console.log(`[WhatsApp webhook] AI auto-reply dispatched to ${msg.from}`);
+                }
               } catch (aiErr) {
                 console.error('WhatsApp AI auto-reply failed:', aiErr);
               }

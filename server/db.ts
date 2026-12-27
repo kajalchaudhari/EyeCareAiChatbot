@@ -7,6 +7,7 @@ import type {
   AppointmentStatus,
   AuditLogEntry,
   AvailableSlotInfo,
+  BookingDraft,
   ClinicSettings,
   Doctor,
   DoctorSchedule,
@@ -660,7 +661,7 @@ export function upsertWhatsAppOutboundMessage(payload: {
       phone: `+${normalized}`,
       status: 'Open',
       assignedTo: 'Unassigned',
-      humanTakeover: true,
+      humanTakeover: false,
       unreadCount: 0,
       lastMessageAt: now,
       tags: ['Live WhatsApp'],
@@ -685,5 +686,42 @@ export function upsertWhatsAppOutboundMessage(payload: {
   logAudit(db, payload.role, 'WHATSAPP_OUTBOUND', 'conversation', conv.id, `Sent live WhatsApp message to ${conv.phone}.`);
   saveDb(db);
   return conv;
+}
+
+export function setConversationPendingDraft(
+  id: string,
+  draft: BookingDraft | null
+): WhatsAppConversation | null {
+  const db = getDb();
+  const conv = db.conversations.find((c) => c.id === id);
+  if (!conv) return null;
+  conv.pendingBookingDraft = draft;
+  saveDb(db);
+  return conv;
+}
+
+export function findOrCreateWhatsAppPatient(phone: string, contactName?: string): Patient {
+  const db = getDb();
+  const normalized = phone.replace(/[^\d]/g, '');
+  const existing = db.patients.find((p) => p.phone.replace(/[^\d]/g, '') === normalized);
+  if (existing) return existing;
+
+  const displayPhone = phone.startsWith('+') ? phone : `+${normalized}`;
+  const cleanName =
+    contactName && contactName.trim() && !/^\+?\d+$/.test(contactName.trim())
+      ? contactName.trim()
+      : `WhatsApp Patient (${displayPhone.slice(-4)})`;
+
+  return createPatient(
+    {
+      fullName: cleanName,
+      phone: displayPhone,
+      email: `wa-${normalized}@demo.eyecare.local`,
+      dateOfBirth: '1990-01-01',
+      notes: 'Auto-created from WhatsApp Cloud API booking confirmation.',
+      preferredLanguage: 'en',
+    },
+    'Patient'
+  );
 }
 

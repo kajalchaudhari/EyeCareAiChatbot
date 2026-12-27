@@ -176,6 +176,81 @@ export async function sendWhatsAppTemplateMessage(
   };
 }
 
+export async function sendWhatsAppInteractiveButtons(params: {
+  toPhone: string;
+  headerText?: string;
+  bodyText: string;
+  footerText?: string;
+  buttons: Array<{ id: string; title: string }>;
+}): Promise<{
+  mode: 'DEMO' | 'LIVE';
+  delivered: boolean;
+  providerMessageId?: string;
+  note: string;
+}> {
+  const status = getWhatsAppStatus();
+  if (!status.accessTokenConfigured || !status.phoneNumberIdConfigured) {
+    return {
+      mode: 'DEMO',
+      delivered: false,
+      note: 'Stored locally in DEMO inbox. Add WhatsApp secrets to send interactive buttons.',
+    };
+  }
+
+  const phoneNumberId = process.env.WHATSAPP_PHONE_NUMBER_ID!.trim();
+  const token = process.env.WHATSAPP_ACCESS_TOKEN!.trim();
+  const url = `https://graph.facebook.com/${status.apiVersion}/${encodeURIComponent(
+    phoneNumberId
+  )}/messages`;
+
+  const interactive: Record<string, unknown> = {
+    type: 'button',
+    body: { text: params.bodyText.slice(0, 1024) },
+    action: {
+      buttons: params.buttons.slice(0, 3).map((b) => ({
+        type: 'reply',
+        reply: {
+          id: b.id,
+          title: b.title.slice(0, 20),
+        },
+      })),
+    },
+  };
+  if (params.headerText) {
+    interactive.header = { type: 'text', text: params.headerText.slice(0, 60) };
+  }
+  if (params.footerText) {
+    interactive.footer = { text: params.footerText.slice(0, 60) };
+  }
+
+  const res = await fetch(url, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${token}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      messaging_product: 'whatsapp',
+      to: params.toPhone.replace(/[^\d]/g, ''),
+      type: 'interactive',
+      interactive,
+    }),
+  });
+
+  if (!res.ok) {
+    const errText = await res.text();
+    throw new Error(`WhatsApp interactive error (${res.status}): ${errText.slice(0, 260)}`);
+  }
+
+  const data = (await res.json()) as { messages?: Array<{ id?: string }> };
+  return {
+    mode: 'LIVE',
+    delivered: true,
+    providerMessageId: data.messages?.[0]?.id,
+    note: 'Interactive confirmation card sent via Meta WhatsApp Cloud API.',
+  };
+}
+
 export function verifyWebhookSignature(mode?: string, token?: string, challenge?: string): string | null {
   const expected = process.env.WHATSAPP_VERIFY_TOKEN?.trim();
   if (!expected) return null;
