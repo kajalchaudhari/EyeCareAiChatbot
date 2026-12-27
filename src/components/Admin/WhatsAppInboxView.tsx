@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Search,
   Send,
@@ -8,6 +8,7 @@ import {
   Mail,
   Info,
   MessageSquarePlus,
+  RefreshCw,
 } from 'lucide-react';
 import type {
   ConversationStatus,
@@ -53,6 +54,24 @@ export function WhatsAppInboxView({
   const [testText, setTestText] = useState('Hello from EyeCare AI Clinic! This is a test message.');
   const [sendingTest, setSendingTest] = useState(false);
   const [testError, setTestError] = useState('');
+  const [refreshing, setRefreshing] = useState(false);
+
+  // Poll every 8s while inbox is open so incoming webhook messages appear automatically
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      void onRefresh();
+    }, 8000);
+    return () => window.clearInterval(timer);
+  }, [onRefresh]);
+
+  const handleManualRefresh = async () => {
+    setRefreshing(true);
+    try {
+      await onRefresh();
+    } finally {
+      setRefreshing(false);
+    }
+  };
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -202,6 +221,15 @@ export function WhatsAppInboxView({
           >
             <MessageSquarePlus className="w-3.5 h-3.5" />
             Send Test Message
+          </button>
+          <button
+            type="button"
+            onClick={handleManualRefresh}
+            disabled={refreshing}
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-medium text-slate-700 whitespace-nowrap disabled:opacity-50"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? 'animate-spin' : ''}`} />
+            Refresh
           </button>
           <button
             type="button"

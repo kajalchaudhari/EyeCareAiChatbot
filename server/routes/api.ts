@@ -508,9 +508,11 @@ router.get('/whatsapp/webhook', (req, res) => {
   const challenge = typeof req.query['hub.challenge'] === 'string' ? req.query['hub.challenge'] : undefined;
   const result = verifyWebhookSignature(mode, token, challenge);
   if (result) {
+    console.log('[WhatsApp webhook] Verification succeeded.');
     res.status(200).send(result);
     return;
   }
+  console.warn('[WhatsApp webhook] Verification failed (token mismatch or WHATSAPP_VERIFY_TOKEN unset).');
   res.status(403).json({ error: 'Webhook verification failed or WHATSAPP_VERIFY_TOKEN is not configured.' });
 });
 
@@ -518,6 +520,7 @@ router.post('/whatsapp/webhook', async (req, res) => {
   const rawBody = (req as typeof req & { rawBody?: Buffer }).rawBody;
   const sigHeader = req.header('x-hub-signature-256');
   if (!verifyMetaPayloadSignature(rawBody, sigHeader)) {
+    console.warn('[WhatsApp webhook] Invalid X-Hub-Signature-256 header.');
     res.status(401).json({ error: 'Invalid Meta webhook signature.' });
     return;
   }
@@ -544,6 +547,12 @@ router.post('/whatsapp/webhook', async (req, res) => {
               type?: string;
               text?: { body?: string };
             }>;
+            statuses?: Array<{
+              id?: string;
+              status?: string;
+              recipient_id?: string;
+              errors?: Array<{ code?: number; title?: string; message?: string }>;
+            }>;
           };
         }>;
       }>;
@@ -553,9 +562,25 @@ router.post('/whatsapp/webhook', async (req, res) => {
       for (const entry of body.entry ?? []) {
         for (const change of entry.changes ?? []) {
           const value = change.value;
+          for (const st of value?.statuses ?? []) {
+            if (st.status === 'failed' || (st.errors && st.errors.length > 0)) {
+              const e = st.errors?.[0];
+              console.error(
+                `[WhatsApp webhook] Delivery FAILED to ${st.recipient_id || 'unknown'}: code=${e?.code} ${e?.title || e?.message || ''}`
+              );
+            } else {
+              console.log(
+                `[WhatsApp webhook] Status update: ${st.status} (${st.recipient_id || 'unknown'})`
+              );
+            }
+          }
           const contacts = value?.contacts ?? [];
           for (const msg of value?.messages ?? []) {
-            if (msg.type !== 'text' || !msg.from || !msg.text?.body) continue;
+            if (msg.type !== 'text' || !msg.from || !msg.text?.body) {
+              console.log(`[WhatsApp webhook] Ignored non-text message type=${msg.type}`);
+              continue;
+            }
+            console.log(`[WhatsApp webhook] Incoming text from ${msg.from}`);
             const contact = contacts.find((c) => c.wa_id === msg.from);
             const conv = upsertWhatsAppIncomingMessage({
               phone: msg.from,
@@ -577,6 +602,7 @@ router.post('/whatsapp/webhook', async (req, res) => {
                 });
                 appendConversationMessage(conv.id, 'bot', 'EyeCare AI', aiRes.reply, 'Admin');
                 await sendWhatsAppTextMessage(msg.from, aiRes.reply);
+                console.log(`[WhatsApp webhook] AI auto-reply dispatched to ${msg.from}`);
               } catch (aiErr) {
                 console.error('WhatsApp AI auto-reply failed:', aiErr);
               }
