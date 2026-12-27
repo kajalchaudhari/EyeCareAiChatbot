@@ -1,0 +1,1259 @@
+{
+  "isDemoData": true,
+  "version": 1,
+  "lastResetAt": "2026-12-27T07:38:49.240Z",
+  "settings": {
+    "clinicName": "EyeCare AI Clinic",
+    "logoText": "EyeCare AI",
+    "tagline": "Comprehensive Ophthalmology & Modern Vision Care",
+    "address": "Suite 304, Horizon Medical Plaza, Senapati Bapat Road, Shivajinagar",
+    "city": "Pune, Maharashtra 411016",
+    "phone": "+91 20 5550 1840",
+    "email": "care@eyecare-ai-demo.local",
+    "emergencyContact": "+91 20 5550 1911 (24×7 Emergency Desk)",
+    "openingHours": {
+      "weekdays": "9:00 AM – 7:00 PM",
+      "saturday": "9:00 AM – 5:00 PM",
+      "sunday": "Closed (Emergency Referral Only)"
+    },
+    "appointmentPolicies": [
+      "Please arrive 15 minutes prior to your scheduled consultation time for registration and initial vision screening.",
+      "Bring your existing eyeglasses, contact lens prescription, and any prior eye examination reports.",
+      "Dilating eye drops may be used during retina or comprehensive exams; arrange a driver if driving home.",
+      "Appointments cancelled at least 4 hours in advance automatically release the slot with no fee.",
+      "Walk-in emergencies (sudden vision loss, chemical splash, severe trauma) are prioritized immediately."
+    ],
+    "services": [
+      {
+        "id": "SRV-01",
+        "name": "Comprehensive Eye Examination",
+        "durationMinutes": 30,
+        "baseFee": 700,
+        "category": "General Ophthalmology",
+        "description": "Complete visual acuity check, refraction, slit-lamp evaluation, and eye pressure screening."
+      },
+      {
+        "id": "SRV-02",
+        "name": "Cataract Evaluation & Surgery Consultation",
+        "durationMinutes": 30,
+        "baseFee": 900,
+        "category": "Cataract",
+        "description": "Detailed lens clarity grading, biometry counseling, and monofocal/multifocal IOL planning."
+      },
+      {
+        "id": "SRV-03",
+        "name": "LASIK & Refractive Screening",
+        "durationMinutes": 30,
+        "baseFee": 1000,
+        "category": "Refractive Surgery",
+        "description": "Corneal thickness mapping and suitability assessment for spectacle-free vision procedures."
+      },
+      {
+        "id": "SRV-04",
+        "name": "Retina & Diabetic Eye Screening",
+        "durationMinutes": 30,
+        "baseFee": 1100,
+        "category": "Retina",
+        "description": "Dilated fundus evaluation and retinal health monitoring for diabetes and age-related changes."
+      },
+      {
+        "id": "SRV-05",
+        "name": "Glaucoma Pressure & Field Check",
+        "durationMinutes": 30,
+        "baseFee": 950,
+        "category": "Glaucoma",
+        "description": "Intraocular pressure assessment, optic nerve review, and long-term eye pressure care plan."
+      },
+      {
+        "id": "SRV-06",
+        "name": "Cornea & Dry Eye Assessment",
+        "durationMinutes": 30,
+        "baseFee": 850,
+        "category": "Cornea",
+        "description": "Tear-film evaluation, ocular surface imaging, and tailored comfort management."
+      },
+      {
+        "id": "SRV-07",
+        "name": "Pediatric Vision Check",
+        "durationMinutes": 30,
+        "baseFee": 800,
+        "category": "Pediatric Ophthalmology",
+        "description": "Gentle age-appropriate eye exams for children including squint and amblyopia screening."
+      }
+    ],
+    "holidays": [
+      {
+        "id": "HOL-01",
+        "date": "2027-01-15",
+        "name": "Clinic Maintenance Day"
+      },
+      {
+        "id": "HOL-02",
+        "date": "2027-02-10",
+        "name": "Regional Public Holiday"
+      }
+    ],
+    "updatedAt": "2026-12-27T07:38:49.239Z"
+  },
+  "doctors": [
+    {
+      "id": "DOC-101",
+      "fullName": "Dr. Priya Sharma",
+      "specialization": "Cataract",
+      "secondarySpecializations": [
+        "Refractive Surgery",
+        "General Ophthalmology"
+      ],
+      "qualification": "MBBS, MS (Ophthalmology), Fellowship in Cataract & LASIK",
+      "experienceYears": 14,
+      "consultationFee": 900,
+      "bio": "Senior cataract and refractive surgeon known for calm patient counseling and phacoemulsification care.",
+      "avatarUrl": "/src/assets/images/doc_ananya_deshmukh_1798356548316.jpg",
+      "availabilityStatus": "Available",
+      "active": true,
+      "languages": [
+        "English",
+        "Hindi",
+        "Marathi"
+      ],
+      "schedule": {
+        "workingDays": [
+          1,
+          2,
+          3,
+          4,
+          5,
+          6
+        ],
+        "startTime": "09:30",
+        "endTime": "17:30",
+        "lunchBreakStart": "13:00",
+        "lunchBreakEnd": "14:00",
+        "appointmentDuration": 30,
+        "blockedSlots": [
+          {
+            "id": "BLK-1",
+            "date": "2026-12-28",
+            "time": "16:00",
+            "reason": "Pre-op case review"
+          }
+        ],
+        "leaveDates": []
+      }
+    },
+    {
+      "id": "DOC-102",
+      "fullName": "Dr. Rahul Kulkarni",
+      "specialization": "Retina",
+      "secondarySpecializations": [
+        "General Ophthalmology"
+      ],
+      "qualification": "MBBS, MD, DNB, Vitreoretinal Fellowship",
+      "experienceYears": 12,
+      "consultationFee": 1100,
+      "bio": "Retina specialist focused on diabetic eye screenings, macular care, and preventive retinal imaging.",
+      "avatarUrl": "/src/assets/images/doc_rohan_kulkarni_1798356550116.jpg",
+      "availabilityStatus": "Available",
+      "active": true,
+      "languages": [
+        "English",
+        "Hindi",
+        "Marathi"
+      ],
+      "schedule": {
+        "workingDays": [
+          1,
+          2,
+          3,
+          4,
+          5
+        ],
+        "startTime": "10:00",
+        "endTime": "18:00",
+        "lunchBreakStart": "13:30",
+        "lunchBreakEnd": "14:30",
+        "appointmentDuration": 30,
+        "blockedSlots": [],
+        "leaveDates": [
+          "2026-12-31"
+        ]
+      }
+    },
+    {
+      "id": "DOC-103",
+      "fullName": "Dr. Meera Nair",
+      "specialization": "Glaucoma",
+      "secondarySpecializations": [
+        "General Ophthalmology"
+      ],
+      "qualification": "MBBS, MS (Ophthalmology), Glaucoma Fellowship",
+      "experienceYears": 17,
+      "consultationFee": 950,
+      "bio": "Experienced glaucoma consultant guiding long-term optic nerve health and intraocular pressure monitoring.",
+      "avatarUrl": "/src/assets/images/doc_meera_nair_1798356548933.jpg",
+      "availabilityStatus": "Available",
+      "active": true,
+      "languages": [
+        "English",
+        "Hindi"
+      ],
+      "schedule": {
+        "workingDays": [
+          1,
+          2,
+          3,
+          5,
+          6
+        ],
+        "startTime": "09:00",
+        "endTime": "17:00",
+        "lunchBreakStart": "13:00",
+        "lunchBreakEnd": "14:00",
+        "appointmentDuration": 30,
+        "blockedSlots": [],
+        "leaveDates": []
+      }
+    },
+    {
+      "id": "DOC-104",
+      "fullName": "Dr. Rohan Deshmukh",
+      "specialization": "Cornea",
+      "secondarySpecializations": [
+        "Refractive Surgery"
+      ],
+      "qualification": "MBBS, MS, Cornea & Ocular Surface Fellowship",
+      "experienceYears": 10,
+      "consultationFee": 850,
+      "bio": "Cornea specialist dedicated to dry eye evaluation, contact lens safety, and ocular surface disorders.",
+      "avatarUrl": "/src/assets/images/doc_vikram_joshi_1798356550735.jpg",
+      "availabilityStatus": "In Surgery",
+      "active": true,
+      "languages": [
+        "English",
+        "Marathi",
+        "Hindi"
+      ],
+      "schedule": {
+        "workingDays": [
+          1,
+          2,
+          3,
+          4,
+          5,
+          6
+        ],
+        "startTime": "10:30",
+        "endTime": "18:30",
+        "lunchBreakStart": "14:00",
+        "lunchBreakEnd": "15:00",
+        "appointmentDuration": 30,
+        "blockedSlots": [
+          {
+            "id": "BLK-2",
+            "date": "2026-12-27",
+            "time": "11:00",
+            "reason": "Morning procedure block"
+          }
+        ],
+        "leaveDates": []
+      }
+    },
+    {
+      "id": "DOC-105",
+      "fullName": "Dr. Aditi Joshi",
+      "specialization": "Pediatric Ophthalmology",
+      "secondarySpecializations": [
+        "General Ophthalmology"
+      ],
+      "qualification": "MBBS, MS, Pediatric Ophthalmology & Strabismus Fellowship",
+      "experienceYears": 9,
+      "consultationFee": 800,
+      "bio": "Child-friendly ophthalmologist specializing in school-age vision screening, squint care, and myopia guidance.",
+      "avatarUrl": "/src/assets/images/doc_priya_sharma_1798356550886.jpg",
+      "availabilityStatus": "Available",
+      "active": true,
+      "languages": [
+        "English",
+        "Hindi",
+        "Marathi"
+      ],
+      "schedule": {
+        "workingDays": [
+          2,
+          3,
+          4,
+          5,
+          6
+        ],
+        "startTime": "09:30",
+        "endTime": "16:30",
+        "lunchBreakStart": "13:00",
+        "lunchBreakEnd": "13:30",
+        "appointmentDuration": 30,
+        "blockedSlots": [],
+        "leaveDates": []
+      }
+    }
+  ],
+  "patients": [
+    {
+      "fullName": "Aarav Patel",
+      "phone": "+91 98200 10001",
+      "email": "aarav.patel@demo.local",
+      "dateOfBirth": "1988-04-12",
+      "registrationDate": "2026-08-29",
+      "preferredLanguage": "en",
+      "id": "PAT-1001"
+    },
+    {
+      "fullName": "Sneha Kulkarni",
+      "phone": "+91 98200 10002",
+      "email": "sneha.k@demo.local",
+      "dateOfBirth": "1992-09-25",
+      "registrationDate": "2026-09-10",
+      "preferredLanguage": "mr",
+      "id": "PAT-1002"
+    },
+    {
+      "fullName": "Rajesh Verma",
+      "phone": "+91 98200 10003",
+      "email": "rajesh.v@demo.local",
+      "dateOfBirth": "1964-01-19",
+      "registrationDate": "2026-09-23",
+      "preferredLanguage": "hi",
+      "id": "PAT-1003"
+    },
+    {
+      "fullName": "Anjali Deshpande",
+      "phone": "+91 98200 10004",
+      "email": "anjali.d@demo.local",
+      "dateOfBirth": "1979-11-03",
+      "registrationDate": "2026-09-30",
+      "preferredLanguage": "mr",
+      "id": "PAT-1004"
+    },
+    {
+      "fullName": "Siddharth Rao",
+      "phone": "+91 98200 10005",
+      "email": "siddharth.r@demo.local",
+      "dateOfBirth": "1995-07-15",
+      "registrationDate": "2026-10-12",
+      "preferredLanguage": "en",
+      "id": "PAT-1005"
+    },
+    {
+      "fullName": "Kavita Menon",
+      "phone": "+91 98200 10006",
+      "email": "kavita.m@demo.local",
+      "dateOfBirth": "1971-03-28",
+      "registrationDate": "2026-10-24",
+      "preferredLanguage": "en",
+      "id": "PAT-1006"
+    },
+    {
+      "fullName": "Nikhil Sawant",
+      "phone": "+91 98200 10007",
+      "email": "nikhil.s@demo.local",
+      "dateOfBirth": "1990-12-09",
+      "registrationDate": "2026-10-30",
+      "preferredLanguage": "mr",
+      "id": "PAT-1007"
+    },
+    {
+      "fullName": "Pooja Bhatia",
+      "phone": "+91 98200 10008",
+      "email": "pooja.b@demo.local",
+      "dateOfBirth": "1986-06-21",
+      "registrationDate": "2026-11-08",
+      "preferredLanguage": "hi",
+      "id": "PAT-1008"
+    },
+    {
+      "fullName": "Suresh Jadhav",
+      "phone": "+91 98200 10009",
+      "email": "suresh.j@demo.local",
+      "dateOfBirth": "1958-08-14",
+      "registrationDate": "2026-11-15",
+      "preferredLanguage": "mr",
+      "id": "PAT-1009"
+    },
+    {
+      "fullName": "Neha Agarwal",
+      "phone": "+91 98200 10010",
+      "email": "neha.a@demo.local",
+      "dateOfBirth": "1997-02-02",
+      "registrationDate": "2026-11-22",
+      "preferredLanguage": "hi",
+      "id": "PAT-1010"
+    },
+    {
+      "fullName": "Omkar Gokhale",
+      "phone": "+91 98200 10011",
+      "email": "omkar.g@demo.local",
+      "dateOfBirth": "1984-10-17",
+      "registrationDate": "2026-11-29",
+      "preferredLanguage": "mr",
+      "id": "PAT-1011"
+    },
+    {
+      "fullName": "Divya Iyer",
+      "phone": "+91 98200 10012",
+      "email": "divya.i@demo.local",
+      "dateOfBirth": "1993-05-06",
+      "registrationDate": "2026-12-03",
+      "preferredLanguage": "en",
+      "id": "PAT-1012"
+    },
+    {
+      "fullName": "Manish Tiwari",
+      "phone": "+91 98200 10013",
+      "email": "manish.t@demo.local",
+      "dateOfBirth": "1976-09-11",
+      "registrationDate": "2026-12-08",
+      "preferredLanguage": "hi",
+      "id": "PAT-1013"
+    },
+    {
+      "fullName": "Rutuja Pawar",
+      "phone": "+91 98200 10014",
+      "email": "rutuja.p@demo.local",
+      "dateOfBirth": "2016-01-23",
+      "registrationDate": "2026-12-13",
+      "preferredLanguage": "mr",
+      "id": "PAT-1014"
+    },
+    {
+      "fullName": "Arjun Malhotra",
+      "phone": "+91 98200 10015",
+      "email": "arjun.m@demo.local",
+      "dateOfBirth": "1989-11-29",
+      "registrationDate": "2026-12-16",
+      "preferredLanguage": "en",
+      "id": "PAT-1015"
+    },
+    {
+      "fullName": "Sunita Shinde",
+      "phone": "+91 98200 10016",
+      "email": "sunita.s@demo.local",
+      "dateOfBirth": "1962-04-04",
+      "registrationDate": "2026-12-18",
+      "preferredLanguage": "mr",
+      "id": "PAT-1016"
+    },
+    {
+      "fullName": "Karan Kapoor",
+      "phone": "+91 98200 10017",
+      "email": "karan.k@demo.local",
+      "dateOfBirth": "1994-08-30",
+      "registrationDate": "2026-12-21",
+      "preferredLanguage": "hi",
+      "id": "PAT-1017"
+    },
+    {
+      "fullName": "Tanvi Bhosale",
+      "phone": "+91 98200 10018",
+      "email": "tanvi.b@demo.local",
+      "dateOfBirth": "2018-06-18",
+      "registrationDate": "2026-12-23",
+      "preferredLanguage": "mr",
+      "id": "PAT-1018"
+    },
+    {
+      "fullName": "Deepak Nair",
+      "phone": "+91 98200 10019",
+      "email": "deepak.n@demo.local",
+      "dateOfBirth": "1981-07-08",
+      "registrationDate": "2026-12-25",
+      "preferredLanguage": "en",
+      "id": "PAT-1019"
+    },
+    {
+      "fullName": "Shraddha More",
+      "phone": "+91 98200 10020",
+      "email": "shraddha.m@demo.local",
+      "dateOfBirth": "1991-03-14",
+      "registrationDate": "2026-12-26",
+      "preferredLanguage": "mr",
+      "id": "PAT-1020"
+    }
+  ],
+  "appointments": [
+    {
+      "id": "APT-2001",
+      "patientId": "PAT-1001",
+      "doctorId": "DOC-101",
+      "consultationType": "Comprehensive Eye Examination",
+      "date": "2026-12-15",
+      "time": "10:00",
+      "durationMinutes": 30,
+      "fee": 900,
+      "status": "Completed",
+      "bookingSource": "Website",
+      "createdAt": "2026-12-20T13:38:49.239Z",
+      "updatedAt": "2026-12-20T13:38:49.239Z"
+    },
+    {
+      "id": "APT-2002",
+      "patientId": "PAT-1002",
+      "doctorId": "DOC-102",
+      "consultationType": "Retina & Diabetic Eye Screening",
+      "date": "2026-12-16",
+      "time": "11:00",
+      "durationMinutes": 30,
+      "fee": 1100,
+      "status": "Completed",
+      "bookingSource": "Receptionist",
+      "createdAt": "2026-12-20T19:38:49.239Z",
+      "updatedAt": "2026-12-20T19:38:49.239Z"
+    },
+    {
+      "id": "APT-2003",
+      "patientId": "PAT-1003",
+      "doctorId": "DOC-103",
+      "consultationType": "Glaucoma Pressure & Field Check",
+      "date": "2026-12-16",
+      "time": "10:30",
+      "durationMinutes": 30,
+      "fee": 950,
+      "status": "Completed",
+      "bookingSource": "WhatsApp",
+      "createdAt": "2026-12-21T01:38:49.239Z",
+      "updatedAt": "2026-12-21T01:38:49.239Z"
+    },
+    {
+      "id": "APT-2004",
+      "patientId": "PAT-1004",
+      "doctorId": "DOC-104",
+      "consultationType": "Cornea & Dry Eye Assessment",
+      "date": "2026-12-18",
+      "time": "15:30",
+      "durationMinutes": 30,
+      "fee": 850,
+      "status": "Cancelled",
+      "bookingSource": "Website",
+      "notes": "Patient requested reschedule",
+      "createdAt": "2026-12-21T07:38:49.239Z",
+      "updatedAt": "2026-12-21T07:38:49.239Z"
+    },
+    {
+      "id": "APT-2005",
+      "patientId": "PAT-1005",
+      "doctorId": "DOC-105",
+      "consultationType": "Pediatric Vision Check",
+      "date": "2026-12-19",
+      "time": "11:00",
+      "durationMinutes": 30,
+      "fee": 800,
+      "status": "Completed",
+      "bookingSource": "Receptionist",
+      "createdAt": "2026-12-21T13:38:49.239Z",
+      "updatedAt": "2026-12-21T13:38:49.239Z"
+    },
+    {
+      "id": "APT-2006",
+      "patientId": "PAT-1006",
+      "doctorId": "DOC-101",
+      "consultationType": "Cataract Evaluation & Surgery Consultation",
+      "date": "2026-12-21",
+      "time": "10:30",
+      "durationMinutes": 30,
+      "fee": 900,
+      "status": "Completed",
+      "bookingSource": "Website",
+      "createdAt": "2026-12-22T01:38:49.239Z",
+      "updatedAt": "2026-12-22T01:38:49.239Z"
+    },
+    {
+      "id": "APT-2007",
+      "patientId": "PAT-1007",
+      "doctorId": "DOC-102",
+      "consultationType": "Retina & Diabetic Eye Screening",
+      "date": "2026-12-22",
+      "time": "15:00",
+      "durationMinutes": 30,
+      "fee": 1100,
+      "status": "Completed",
+      "bookingSource": "WhatsApp",
+      "createdAt": "2026-12-22T07:38:49.239Z",
+      "updatedAt": "2026-12-22T07:38:49.239Z"
+    },
+    {
+      "id": "APT-2008",
+      "patientId": "PAT-1008",
+      "doctorId": "DOC-103",
+      "consultationType": "Comprehensive Eye Examination",
+      "date": "2026-12-23",
+      "time": "11:30",
+      "durationMinutes": 30,
+      "fee": 950,
+      "status": "No Show",
+      "bookingSource": "WhatsApp",
+      "createdAt": "2026-12-22T13:38:49.239Z",
+      "updatedAt": "2026-12-22T13:38:49.239Z"
+    },
+    {
+      "id": "APT-2009",
+      "patientId": "PAT-1009",
+      "doctorId": "DOC-101",
+      "consultationType": "Cataract Evaluation & Surgery Consultation",
+      "date": "2026-12-24",
+      "time": "14:30",
+      "durationMinutes": 30,
+      "fee": 900,
+      "status": "Completed",
+      "bookingSource": "Receptionist",
+      "createdAt": "2026-12-22T19:38:49.239Z",
+      "updatedAt": "2026-12-22T19:38:49.239Z"
+    },
+    {
+      "id": "APT-2010",
+      "patientId": "PAT-1010",
+      "doctorId": "DOC-104",
+      "consultationType": "LASIK & Refractive Screening",
+      "date": "2026-12-25",
+      "time": "11:30",
+      "durationMinutes": 30,
+      "fee": 850,
+      "status": "Completed",
+      "bookingSource": "Website",
+      "createdAt": "2026-12-23T01:38:49.239Z",
+      "updatedAt": "2026-12-23T01:38:49.239Z"
+    },
+    {
+      "id": "APT-2011",
+      "patientId": "PAT-1011",
+      "doctorId": "DOC-105",
+      "consultationType": "Pediatric Vision Check",
+      "date": "2026-12-25",
+      "time": "14:30",
+      "durationMinutes": 30,
+      "fee": 800,
+      "status": "Cancelled",
+      "bookingSource": "WhatsApp",
+      "createdAt": "2026-12-23T01:38:49.239Z",
+      "updatedAt": "2026-12-23T01:38:49.239Z"
+    },
+    {
+      "id": "APT-2012",
+      "patientId": "PAT-1012",
+      "doctorId": "DOC-102",
+      "consultationType": "Retina & Diabetic Eye Screening",
+      "date": "2026-12-25",
+      "time": "10:30",
+      "durationMinutes": 30,
+      "fee": 1100,
+      "status": "Completed",
+      "bookingSource": "Website",
+      "createdAt": "2026-12-23T07:38:49.239Z",
+      "updatedAt": "2026-12-23T07:38:49.239Z"
+    },
+    {
+      "id": "APT-2013",
+      "patientId": "PAT-1013",
+      "doctorId": "DOC-103",
+      "consultationType": "Glaucoma Pressure & Field Check",
+      "date": "2026-12-26",
+      "time": "15:00",
+      "durationMinutes": 30,
+      "fee": 950,
+      "status": "Completed",
+      "bookingSource": "Receptionist",
+      "createdAt": "2026-12-23T07:38:49.239Z",
+      "updatedAt": "2026-12-23T07:38:49.239Z"
+    },
+    {
+      "id": "APT-2014",
+      "patientId": "PAT-1014",
+      "doctorId": "DOC-105",
+      "consultationType": "Pediatric Vision Check",
+      "date": "2026-12-29",
+      "time": "10:00",
+      "durationMinutes": 30,
+      "fee": 800,
+      "status": "Completed",
+      "bookingSource": "Website",
+      "createdAt": "2026-12-23T13:38:49.239Z",
+      "updatedAt": "2026-12-23T13:38:49.239Z"
+    },
+    {
+      "id": "APT-2015",
+      "patientId": "PAT-1015",
+      "doctorId": "DOC-101",
+      "consultationType": "LASIK & Refractive Screening",
+      "date": "2026-12-28",
+      "time": "10:30",
+      "durationMinutes": 30,
+      "fee": 900,
+      "status": "Confirmed",
+      "bookingSource": "Website",
+      "createdAt": "2026-12-23T13:38:49.239Z",
+      "updatedAt": "2026-12-23T13:38:49.239Z"
+    },
+    {
+      "id": "APT-2016",
+      "patientId": "PAT-1016",
+      "doctorId": "DOC-101",
+      "consultationType": "Cataract Evaluation & Surgery Consultation",
+      "date": "2026-12-28",
+      "time": "11:30",
+      "durationMinutes": 30,
+      "fee": 900,
+      "status": "Pending",
+      "bookingSource": "WhatsApp",
+      "createdAt": "2026-12-23T13:38:49.239Z",
+      "updatedAt": "2026-12-23T13:38:49.239Z"
+    },
+    {
+      "id": "APT-2017",
+      "patientId": "PAT-1017",
+      "doctorId": "DOC-102",
+      "consultationType": "Retina & Diabetic Eye Screening",
+      "date": "2026-12-28",
+      "time": "12:00",
+      "durationMinutes": 30,
+      "fee": 1100,
+      "status": "Confirmed",
+      "bookingSource": "Receptionist",
+      "createdAt": "2026-12-23T13:38:49.239Z",
+      "updatedAt": "2026-12-23T13:38:49.239Z"
+    },
+    {
+      "id": "APT-2018",
+      "patientId": "PAT-1018",
+      "doctorId": "DOC-103",
+      "consultationType": "Comprehensive Eye Examination",
+      "date": "2026-12-28",
+      "time": "14:30",
+      "durationMinutes": 30,
+      "fee": 950,
+      "status": "Confirmed",
+      "bookingSource": "WhatsApp",
+      "createdAt": "2026-12-23T13:38:49.239Z",
+      "updatedAt": "2026-12-23T13:38:49.239Z"
+    },
+    {
+      "id": "APT-2019",
+      "patientId": "PAT-1019",
+      "doctorId": "DOC-104",
+      "consultationType": "Cornea & Dry Eye Assessment",
+      "date": "2026-12-28",
+      "time": "16:00",
+      "durationMinutes": 30,
+      "fee": 850,
+      "status": "Pending",
+      "bookingSource": "Website",
+      "createdAt": "2026-12-23T13:38:49.239Z",
+      "updatedAt": "2026-12-23T13:38:49.239Z"
+    },
+    {
+      "id": "APT-2020",
+      "patientId": "PAT-1020",
+      "doctorId": "DOC-101",
+      "consultationType": "Comprehensive Eye Examination",
+      "date": "2026-12-28",
+      "time": "10:00",
+      "durationMinutes": 30,
+      "fee": 900,
+      "status": "Confirmed",
+      "bookingSource": "Website",
+      "createdAt": "2026-12-23T19:38:49.239Z",
+      "updatedAt": "2026-12-23T19:38:49.239Z"
+    },
+    {
+      "id": "APT-2021",
+      "patientId": "PAT-1001",
+      "doctorId": "DOC-102",
+      "consultationType": "Retina & Diabetic Eye Screening",
+      "date": "2026-12-28",
+      "time": "11:30",
+      "durationMinutes": 30,
+      "fee": 1100,
+      "status": "Pending",
+      "bookingSource": "WhatsApp",
+      "createdAt": "2026-12-23T19:38:49.239Z",
+      "updatedAt": "2026-12-23T19:38:49.239Z"
+    },
+    {
+      "id": "APT-2022",
+      "patientId": "PAT-1003",
+      "doctorId": "DOC-103",
+      "consultationType": "Glaucoma Pressure & Field Check",
+      "date": "2026-12-28",
+      "time": "15:00",
+      "durationMinutes": 30,
+      "fee": 950,
+      "status": "Confirmed",
+      "bookingSource": "Receptionist",
+      "createdAt": "2026-12-23T19:38:49.239Z",
+      "updatedAt": "2026-12-23T19:38:49.239Z"
+    },
+    {
+      "id": "APT-2023",
+      "patientId": "PAT-1004",
+      "doctorId": "DOC-104",
+      "consultationType": "Cornea & Dry Eye Assessment",
+      "date": "2026-12-29",
+      "time": "11:00",
+      "durationMinutes": 30,
+      "fee": 850,
+      "status": "Confirmed",
+      "bookingSource": "Website",
+      "createdAt": "2026-12-24T01:38:49.239Z",
+      "updatedAt": "2026-12-24T01:38:49.239Z"
+    },
+    {
+      "id": "APT-2024",
+      "patientId": "PAT-1006",
+      "doctorId": "DOC-101",
+      "consultationType": "Cataract Evaluation & Surgery Consultation",
+      "date": "2026-12-29",
+      "time": "15:00",
+      "durationMinutes": 30,
+      "fee": 900,
+      "status": "Pending",
+      "bookingSource": "Website",
+      "createdAt": "2026-12-24T01:38:49.239Z",
+      "updatedAt": "2026-12-24T01:38:49.239Z"
+    },
+    {
+      "id": "APT-2025",
+      "patientId": "PAT-1014",
+      "doctorId": "DOC-105",
+      "consultationType": "Pediatric Vision Check",
+      "date": "2026-12-30",
+      "time": "10:30",
+      "durationMinutes": 30,
+      "fee": 800,
+      "status": "Confirmed",
+      "bookingSource": "Receptionist",
+      "createdAt": "2026-12-24T07:38:49.239Z",
+      "updatedAt": "2026-12-24T07:38:49.239Z"
+    },
+    {
+      "id": "APT-2026",
+      "patientId": "PAT-1007",
+      "doctorId": "DOC-102",
+      "consultationType": "Retina & Diabetic Eye Screening",
+      "date": "2027-01-01",
+      "time": "10:30",
+      "durationMinutes": 30,
+      "fee": 1100,
+      "status": "Confirmed",
+      "bookingSource": "WhatsApp",
+      "createdAt": "2026-12-24T19:38:49.239Z",
+      "updatedAt": "2026-12-24T19:38:49.239Z"
+    },
+    {
+      "id": "APT-2027",
+      "patientId": "PAT-1009",
+      "doctorId": "DOC-101",
+      "consultationType": "Cataract Evaluation & Surgery Consultation",
+      "date": "2027-01-02",
+      "time": "11:00",
+      "durationMinutes": 30,
+      "fee": 900,
+      "status": "Confirmed",
+      "bookingSource": "Receptionist",
+      "createdAt": "2026-12-25T01:38:49.239Z",
+      "updatedAt": "2026-12-25T01:38:49.239Z"
+    },
+    {
+      "id": "APT-2028",
+      "patientId": "PAT-1010",
+      "doctorId": "DOC-104",
+      "consultationType": "LASIK & Refractive Screening",
+      "date": "2027-01-04",
+      "time": "12:00",
+      "durationMinutes": 30,
+      "fee": 850,
+      "status": "Pending",
+      "bookingSource": "Website",
+      "createdAt": "2026-12-25T07:38:49.239Z",
+      "updatedAt": "2026-12-25T07:38:49.239Z"
+    },
+    {
+      "id": "APT-2029",
+      "patientId": "PAT-1012",
+      "doctorId": "DOC-103",
+      "consultationType": "Glaucoma Pressure & Field Check",
+      "date": "2027-01-05",
+      "time": "10:00",
+      "durationMinutes": 30,
+      "fee": 950,
+      "status": "Confirmed",
+      "bookingSource": "WhatsApp",
+      "createdAt": "2026-12-25T19:38:49.239Z",
+      "updatedAt": "2026-12-25T19:38:49.239Z"
+    },
+    {
+      "id": "APT-2030",
+      "patientId": "PAT-1020",
+      "doctorId": "DOC-105",
+      "consultationType": "Comprehensive Eye Examination",
+      "date": "2027-01-06",
+      "time": "15:00",
+      "durationMinutes": 30,
+      "fee": 800,
+      "status": "Cancelled",
+      "bookingSource": "Website",
+      "notes": "Travel conflict",
+      "createdAt": "2026-12-26T01:38:49.239Z",
+      "updatedAt": "2026-12-26T01:38:49.239Z"
+    }
+  ],
+  "conversations": [
+    {
+      "id": "WA-301",
+      "patientId": "PAT-1016",
+      "contactName": "Sunita Shinde",
+      "phone": "+91 98200 10016",
+      "email": "sunita.s@demo.local",
+      "status": "Pending",
+      "assignedTo": "Unassigned",
+      "humanTakeover": false,
+      "unreadCount": 1,
+      "lastMessageAt": "2026-12-27T07:02:49.239Z",
+      "tags": [
+        "Cataract",
+        "Booking"
+      ],
+      "messages": [
+        {
+          "id": "MSG-0-0",
+          "sender": "patient",
+          "senderName": "Sunita Shinde",
+          "text": "Namaste, I want to book a cataract evaluation with Dr. Priya Sharma this week.",
+          "timestamp": "2026-12-27T06:44:49.239Z"
+        },
+        {
+          "id": "MSG-0-1",
+          "sender": "bot",
+          "senderName": "EyeCare AI (Demo)",
+          "text": "Namaste! I can help check Dr. Priya Sharma’s open slots. Is today at 11:30 AM or tomorrow at 10:00 AM convenient?",
+          "timestamp": "2026-12-27T06:53:49.239Z"
+        },
+        {
+          "id": "MSG-0-2",
+          "sender": "patient",
+          "senderName": "Sunita Shinde",
+          "text": "Today at 11:30 AM works, please confirm fees as well.",
+          "timestamp": "2026-12-27T07:02:49.239Z"
+        }
+      ]
+    },
+    {
+      "id": "WA-302",
+      "patientId": "PAT-1001",
+      "contactName": "Aarav Patel",
+      "phone": "+91 98200 10001",
+      "email": "aarav.patel@demo.local",
+      "status": "Open",
+      "assignedTo": "Ananya (Reception)",
+      "humanTakeover": true,
+      "unreadCount": 2,
+      "lastMessageAt": "2026-12-27T06:14:49.239Z",
+      "tags": [
+        "Retina",
+        "Follow-up"
+      ],
+      "messages": [
+        {
+          "id": "MSG-1-0",
+          "sender": "patient",
+          "senderName": "Aarav Patel",
+          "text": "Hi, will dilating drops be used during my retina screening tomorrow?",
+          "timestamp": "2026-12-27T05:56:49.239Z"
+        },
+        {
+          "id": "MSG-1-1",
+          "sender": "staff",
+          "senderName": "Ananya (Reception)",
+          "text": "Hello Aarav, yes, dilating drops are typically used so Dr. Rahul can inspect the retina clearly. Please avoid driving right after.",
+          "timestamp": "2026-12-27T06:05:49.239Z"
+        },
+        {
+          "id": "MSG-1-2",
+          "sender": "patient",
+          "senderName": "Aarav Patel",
+          "text": "Got it, thank you! Can I arrive 15 minutes early?",
+          "timestamp": "2026-12-27T06:14:49.239Z"
+        }
+      ]
+    },
+    {
+      "id": "WA-303",
+      "patientId": "PAT-1008",
+      "contactName": "Pooja Bhatia",
+      "phone": "+91 98200 10008",
+      "email": "pooja.b@demo.local",
+      "status": "Pending",
+      "assignedTo": "Unassigned",
+      "humanTakeover": false,
+      "unreadCount": 1,
+      "lastMessageAt": "2026-12-27T04:38:49.239Z",
+      "tags": [
+        "Reschedule"
+      ],
+      "messages": [
+        {
+          "id": "MSG-2-0",
+          "sender": "patient",
+          "senderName": "Pooja Bhatia",
+          "text": "I missed my appointment on Tuesday. Can I reschedule with Dr. Meera Nair?",
+          "timestamp": "2026-12-27T04:29:49.239Z"
+        },
+        {
+          "id": "MSG-2-1",
+          "sender": "bot",
+          "senderName": "EyeCare AI (Demo)",
+          "text": "Of course. A receptionist can help rebook you with Dr. Meera Nair. Which day works best for you?",
+          "timestamp": "2026-12-27T04:38:49.239Z"
+        }
+      ]
+    },
+    {
+      "id": "WA-304",
+      "patientId": "PAT-1002",
+      "contactName": "Sneha Kulkarni",
+      "phone": "+91 98200 10002",
+      "email": "sneha.k@demo.local",
+      "status": "Resolved",
+      "assignedTo": "Ananya (Reception)",
+      "humanTakeover": false,
+      "unreadCount": 0,
+      "lastMessageAt": "2026-12-27T01:38:49.239Z",
+      "tags": [
+        "Timing"
+      ],
+      "messages": [
+        {
+          "id": "MSG-3-0",
+          "sender": "patient",
+          "senderName": "Sneha Kulkarni",
+          "text": "रविवारी क्लिनिक उघडे असते का?",
+          "timestamp": "2026-12-27T01:20:49.239Z"
+        },
+        {
+          "id": "MSG-3-1",
+          "sender": "bot",
+          "senderName": "EyeCare AI (Demo)",
+          "text": "नमस्कार! रविवार रोजी नियमित क्लिनिक बंद असते. सोमवार ते शुक्रवार सकाळी ९ ते संध्याकाळी ७ आणि शनिवार सकाळी ९ ते ५ वाजेपर्यंत खुले असते.",
+          "timestamp": "2026-12-27T01:29:49.239Z"
+        },
+        {
+          "id": "MSG-3-2",
+          "sender": "patient",
+          "senderName": "Sneha Kulkarni",
+          "text": "धन्यवाद!",
+          "timestamp": "2026-12-27T01:38:49.239Z"
+        }
+      ]
+    },
+    {
+      "id": "WA-305",
+      "patientId": "PAT-1003",
+      "contactName": "Rajesh Verma",
+      "phone": "+91 98200 10003",
+      "email": "rajesh.v@demo.local",
+      "status": "Assigned",
+      "assignedTo": "Rohit (Front Desk)",
+      "humanTakeover": true,
+      "unreadCount": 0,
+      "lastMessageAt": "2026-12-26T19:38:49.239Z",
+      "tags": [
+        "Glaucoma"
+      ],
+      "messages": [
+        {
+          "id": "MSG-4-0",
+          "sender": "patient",
+          "senderName": "Rajesh Verma",
+          "text": "Dr. Meera Nair की फीस कितनी है?",
+          "timestamp": "2026-12-26T19:29:49.239Z"
+        },
+        {
+          "id": "MSG-4-1",
+          "sender": "staff",
+          "senderName": "Rohit (Front Desk)",
+          "text": "नमस्ते राजेश जी, डॉ. मीरा नायर (ग्लूकोमा विशेषज्ञ) की परामर्श फीस ₹950 है।",
+          "timestamp": "2026-12-26T19:38:49.239Z"
+        }
+      ]
+    },
+    {
+      "id": "WA-306",
+      "patientId": "PAT-1014",
+      "contactName": "Rutuja Pawar",
+      "phone": "+91 98200 10014",
+      "email": "rutuja.p@demo.local",
+      "status": "Resolved",
+      "assignedTo": "Ananya (Reception)",
+      "humanTakeover": false,
+      "unreadCount": 0,
+      "lastMessageAt": "2026-12-26T13:38:49.239Z",
+      "tags": [
+        "Pediatric"
+      ],
+      "messages": [
+        {
+          "id": "MSG-5-0",
+          "sender": "patient",
+          "senderName": "Rutuja Pawar",
+          "text": "Do you have a pediatric eye specialist for an 8-year-old?",
+          "timestamp": "2026-12-26T13:29:49.239Z"
+        },
+        {
+          "id": "MSG-5-1",
+          "sender": "bot",
+          "senderName": "EyeCare AI (Demo)",
+          "text": "Yes! Dr. Aditi Joshi specializes in Pediatric Ophthalmology. Her consultation fee is ₹800.",
+          "timestamp": "2026-12-26T13:38:49.239Z"
+        }
+      ]
+    },
+    {
+      "id": "WA-307",
+      "patientId": "PAT-1010",
+      "contactName": "Neha Agarwal",
+      "phone": "+91 98200 10010",
+      "email": "neha.a@demo.local",
+      "status": "Open",
+      "assignedTo": "Rohit (Front Desk)",
+      "humanTakeover": false,
+      "unreadCount": 1,
+      "lastMessageAt": "2026-12-26T09:38:49.239Z",
+      "tags": [
+        "LASIK"
+      ],
+      "messages": [
+        {
+          "id": "MSG-6-0",
+          "sender": "patient",
+          "senderName": "Neha Agarwal",
+          "text": "I wear contact lenses daily. Should I pause wearing them before LASIK screening?",
+          "timestamp": "2026-12-26T09:29:49.239Z"
+        },
+        {
+          "id": "MSG-6-1",
+          "sender": "bot",
+          "senderName": "EyeCare AI (Demo)",
+          "text": "Please stop soft contact lenses for a few days prior to screening if comfortable, or speak with our reception desk for doctor-specific preparation guidance.",
+          "timestamp": "2026-12-26T09:38:49.239Z"
+        }
+      ]
+    },
+    {
+      "id": "WA-308",
+      "patientId": "PAT-1012",
+      "contactName": "Divya Iyer",
+      "phone": "+91 98200 10012",
+      "email": "divya.i@demo.local",
+      "status": "Resolved",
+      "assignedTo": "Ananya (Reception)",
+      "humanTakeover": false,
+      "unreadCount": 0,
+      "lastMessageAt": "2026-12-26T01:38:49.239Z",
+      "tags": [
+        "Address"
+      ],
+      "messages": [
+        {
+          "id": "MSG-7-0",
+          "sender": "patient",
+          "senderName": "Divya Iyer",
+          "text": "Please share the clinic address and parking availability.",
+          "timestamp": "2026-12-26T01:29:49.240Z"
+        },
+        {
+          "id": "MSG-7-1",
+          "sender": "bot",
+          "senderName": "EyeCare AI (Demo)",
+          "text": "We are located at Suite 304, Horizon Medical Plaza, Senapati Bapat Road, Shivajinagar, Pune 411016. Visitor parking is available in Basement B1.",
+          "timestamp": "2026-12-26T01:38:49.240Z"
+        }
+      ]
+    },
+    {
+      "id": "WA-309",
+      "patientId": "PAT-1017",
+      "contactName": "Karan Kapoor",
+      "phone": "+91 98200 10017",
+      "email": "karan.k@demo.local",
+      "status": "Assigned",
+      "assignedTo": "Rohit (Front Desk)",
+      "humanTakeover": true,
+      "unreadCount": 0,
+      "lastMessageAt": "2026-12-25T15:38:49.240Z",
+      "tags": [
+        "Reports"
+      ],
+      "messages": [
+        {
+          "id": "MSG-8-0",
+          "sender": "patient",
+          "senderName": "Karan Kapoor",
+          "text": "Should I bring my previous blood sugar report for diabetic eye screening?",
+          "timestamp": "2026-12-25T15:29:49.240Z"
+        },
+        {
+          "id": "MSG-8-1",
+          "sender": "staff",
+          "senderName": "Rohit (Front Desk)",
+          "text": "Yes Karan, recent HbA1c or sugar reports help Dr. Rahul during your retina consultation.",
+          "timestamp": "2026-12-25T15:38:49.240Z"
+        }
+      ]
+    },
+    {
+      "id": "WA-310",
+      "patientId": "PAT-1020",
+      "contactName": "Shraddha More",
+      "phone": "+91 98200 10020",
+      "email": "shraddha.m@demo.local",
+      "status": "Resolved",
+      "assignedTo": "Ananya (Reception)",
+      "humanTakeover": false,
+      "unreadCount": 0,
+      "lastMessageAt": "2026-12-25T03:38:49.240Z",
+      "tags": [
+        "Cancel"
+      ],
+      "messages": [
+        {
+          "id": "MSG-9-0",
+          "sender": "patient",
+          "senderName": "Shraddha More",
+          "text": "Please cancel my upcoming checkup next week due to travel.",
+          "timestamp": "2026-12-25T03:29:49.240Z"
+        },
+        {
+          "id": "MSG-9-1",
+          "sender": "staff",
+          "senderName": "Ananya (Reception)",
+          "text": "Your appointment has been marked cancelled and the slot is released. Message us anytime to rebook!",
+          "timestamp": "2026-12-25T03:38:49.240Z"
+        }
+      ]
+    }
+  ],
+  "auditLogs": [
+    {
+      "id": "AUD-1",
+      "timestamp": "2026-12-27T07:38:49.240Z",
+      "actorRole": "Admin",
+      "action": "SEED_INITIALIZED",
+      "entityType": "system",
+      "entityId": "DEMO",
+      "summary": "Initialized fictional demo dataset (5 doctors, 20 patients, 30 appointments, 10 conversations)."
+    },
+    {
+      "id": "AUD-555ED2",
+      "timestamp": "2026-12-27T07:38:49.240Z",
+      "actorRole": "Admin",
+      "action": "RESET_DEMO_DATA",
+      "entityType": "system",
+      "entityId": "DEMO",
+      "summary": "Demo dataset reset to initial fictional records."
+    }
+  ]
+}

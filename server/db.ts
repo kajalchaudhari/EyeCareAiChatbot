@@ -1,0 +1,689 @@
+import fs from 'fs';
+import path from 'path';
+import crypto from 'crypto';
+import type {
+  AppDatabase,
+  Appointment,
+  AppointmentStatus,
+  AuditLogEntry,
+  AvailableSlotInfo,
+  ClinicSettings,
+  Doctor,
+  DoctorSchedule,
+  Patient,
+  UserRole,
+  WhatsAppConversation,
+} from './types.ts';
+import { createSeedDatabase } from './seedData.ts';
+
+const BASE_DIR = typeof import.meta.dirname === 'string' ? import.meta.dirname : path.resolve(process.cwd(), 'server');
+const PRIMARY_DATA_DIR = path.resolve(BASE_DIR, 'data');
+const FALLBACK_DATA_DIR = path.resolve('/tmp', 'eyecare-ai-data');
+
+let activeDataDir = PRIMARY_DATA_DIR;
+let readOnlyMemoryOnly = false;
+let warnedPersistence = false;
+let memoryDb: AppDatabase | null = null;
+
+function getDataFile(dir = activeDataDir): string {
+  return path.join(dir, 'store.json');
+}
+
+function tryPersistToDir(dir: string, db: AppDatabase): boolean {
+  try {
+    if (!fs.existsSync(dir)) {
+      fs.mkdirSync(dir, { recursive: true });
+    }
+    const targetFile = getDataFile(dir);
+    const tmpFile = `${targetFile}.tmp`;
+    fs.writeFileSync(tmpFile, JSON.stringify(db, null, 2), 'utf-8');
+    fs.renameSync(tmpFile, targetFile);
+    activeDataDir = dir;
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function persist(db: AppDatabase): void {
+  if (readOnlyMemoryOnly) return;
+  if (tryPersistToDir(activeDataDir, db)) return;
+  if (activeDataDir !== FALLBACK_DATA_DIR && tryPersistToDir(FALLBACK_DATA_DIR, db)) {
+    if (!warnedPersistence) {
+      warnedPersistence = true;
+      console.warn(`Primary data dir is not writable; using fallback ${FALLBACK_DATA_DIR}.`);
+    }
+    return;
+  }
+  readOnlyMemoryOnly = true;
+  if (!warnedPersistence) {
+    warnedPersistence = true;
+    console.warn('Filesystem is read-only; running demo store in memory only.');
+  }
+}
+
+export function getDb(): AppDatabase {
+  if (memoryDb) return memoryDb;
+
+  for (const dir of [PRIMARY_DATA_DIR, FALLBACK_DATA_DIR]) {
+    const file = getDataFile(dir);
+    if (fs.existsSync(file)) {
+      try {
+        const raw = fs.readFileSync(file, 'utf-8');
+        const parsed = JSON.parse(raw) as AppDatabase;
+        if (parsed && Array.isArray(parsed.doctors) && Array.isArray(parsed.patients)) {
+          activeDataDir = dir;
+          memoryDb = parsed;
+          return memoryDb;
+        }
+      } catch {
+        // Corrupt file -> regenerate seed below
+      }
+    }
+  }
+
+  memoryDb = createSeedDatabase();
+  persist(memoryDb);
+  return memoryDb;
+}
+
+export function saveDb(db: AppDatabase): void {
+  memoryDb = db;
+  persist(db);
+}
+
+export function resetDemoData(actorRole: UserRole = 'Admin'): AppDatabase {
+  const fresh = createSeedDatabase();
+  fresh.auditLogs.push({
+    id: `AUD-${crypto.randomBytes(3).toString('hex').toUpperCase()}`,
+    timestamp: new Date().toISOString(),
+    actorRole,
+    action: 'RESET_DEMO_DATA',
+    entityType: 'system',
+    entityId: 'DEMO',
+    summary: 'Demo dataset reset to initial fictional records.',
+  });
+  saveDb(fresh);
+  return fresh;
+}
+
+export function logAudit(
+  db: AppDatabase,
+  actorRole: UserRole,
+  action: string,
+  entityType: AuditLogEntry['entityType'],
+  entityId: string,
+  summary: string
+): void {
+  db.auditLogs.unshift({
+    id: `AUD-${crypto.randomBytes(3).toString('hex').toUpperCase()}`,
+    timestamp: new Date().toISOString(),
+    actorRole,
+    action,
+    entityType,
+    entityId,
+    summary,
+  });
+  if (db.auditLogs.length > 200) {
+    db.auditLogs = db.auditLogs.slice(0, 200);
+  }
+}
+
+function timeToMinutes(t: string): number {
+  const [h, m] = t.split(':').map(Number);
+  if (Number.isNaN(h) || Number.isNaN(m)) return 0;
+  return h * 60 + m;
+}
+
+function minutesToTime(total: number): string {
+  const h = Math.floor(total / 60);
+  const m = total % 60;
+  return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+}
+
+function getDayOfWeek(dateStr: string): number {
+  const [y, m, d] = dateStr.split('-').map(Number);
+  return new Date(y, (m || 1) - 1, d || 1).getDay();
+}
+
+export function calculateDoctorSlots(
+  db: AppDatabase,
+  doctorId: string,
+  dateStr: string,
+  excludeAppointmentId?: string
+): {
+  doctor: Doctor | null;
+  date: string;
+  isHoliday: boolean;
+  holidayName?: string;
+  isOnLeave: boolean;
+  isDayOff: boolean;
+  slots: AvailableSlotInfo[];
+} {
+  const doctor = db.doctors.find((d) => d.id === doctorId) ?? null;
+  if (!doctor || !doctor.active) {
+    return {
+      doctor,
+      date: dateStr,
+      isHoliday: false,
+      isOnLeave: false,
+      isDayOff: true,
+      slots: [],
+    };
+  }
+
+  const holiday = db.settings.holidays.find((h) => h.date === dateStr);
+  if (holiday) {
+    return {
+      doctor,
+      date: dateStr,
+      isHoliday: true,
+      holidayName: holiday.name,
+      isOnLeave: false,
+      isDayOff: false,
+      slots: [],
+    };
+  }
+
+  if (doctor.schedule.leaveDates.includes(dateStr)) {
+    return {
+      doctor,
+      date: dateStr,
+      isHoliday: false,
+      isOnLeave: true,
+      isDayOff: false,
+      slots: [],
+    };
+  }
+
+  const dow = getDayOfWeek(dateStr);
+  if (!doctor.schedule.workingDays.includes(dow)) {
+    return {
+      doctor,
+      date: dateStr,
+      isHoliday: false,
+      isOnLeave: false,
+      isDayOff: true,
+      slots: [],
+    };
+  }
+
+  const start = timeToMinutes(doctor.schedule.startTime);
+  const end = timeToMinutes(doctor.schedule.endTime);
+  const lunchStart = timeToMinutes(doctor.schedule.lunchBreakStart);
+  const lunchEnd = timeToMinutes(doctor.schedule.lunchBreakEnd);
+  const step = Math.max(15, doctor.schedule.appointmentDuration || 30);
+
+  const activeBookings = new Set(
+    db.appointments
+      .filter(
+        (a) =>
+          a.doctorId === doctorId &&
+          a.date === dateStr &&
+          a.id !== excludeAppointmentId &&
+          a.status !== 'Cancelled'
+      )
+      .map((a) => a.time)
+  );
+
+  const blockedSet = new Set(
+    doctor.schedule.blockedSlots
+      .filter((b) => b.date === dateStr)
+      .map((b) => b.time)
+  );
+
+  const slots: AvailableSlotInfo[] = [];
+  for (let mins = start; mins + step <= end; mins += step) {
+    const time = minutesToTime(mins);
+    const slotEnd = mins + step;
+    const overlapsLunch = lunchEnd > lunchStart && mins < lunchEnd && slotEnd > lunchStart;
+
+    if (overlapsLunch) {
+      slots.push({ time, available: false, reason: 'Lunch Break' });
+    } else if (blockedSet.has(time)) {
+      slots.push({ time, available: false, reason: 'Blocked' });
+    } else if (activeBookings.has(time)) {
+      slots.push({ time, available: false, reason: 'Booked' });
+    } else {
+      slots.push({ time, available: true });
+    }
+  }
+
+  return {
+    doctor,
+    date: dateStr,
+    isHoliday: false,
+    isOnLeave: false,
+    isDayOff: false,
+    slots,
+  };
+}
+
+export function validateAppointmentSlot(
+  db: AppDatabase,
+  doctorId: string,
+  dateStr: string,
+  timeStr: string,
+  excludeAppointmentId?: string
+): { valid: boolean; reason?: string } {
+  const result = calculateDoctorSlots(db, doctorId, dateStr, excludeAppointmentId);
+  if (!result.doctor || !result.doctor.active) {
+    return { valid: false, reason: 'Selected doctor is inactive or not found.' };
+  }
+  if (result.isHoliday) {
+    return { valid: false, reason: `Clinic is closed for ${result.holidayName || 'holiday'} on ${dateStr}.` };
+  }
+  if (result.isOnLeave) {
+    return { valid: false, reason: `${result.doctor.fullName} is on leave on ${dateStr}.` };
+  }
+  if (result.isDayOff) {
+    return { valid: false, reason: `${result.doctor.fullName} does not practice on that day of the week.` };
+  }
+  const slot = result.slots.find((s) => s.time === timeStr);
+  if (!slot) {
+    return { valid: false, reason: `${timeStr} is outside ${result.doctor.fullName}'s consultation hours.` };
+  }
+  if (!slot.available) {
+    return {
+      valid: false,
+      reason: `Slot ${timeStr} on ${dateStr} is unavailable (${slot.reason || 'Reserved'}). Please choose another time.`,
+    };
+  }
+  return { valid: true };
+}
+
+export function generateNextId(prefix: string, items: Array<{ id: string }>, startNum: number): string {
+  let max = startNum - 1;
+  for (const item of items) {
+    const match = item.id.match(/(\d+)$/);
+    if (match) {
+      const n = Number(match[1]);
+      if (n > max) max = n;
+    }
+  }
+  return `${prefix}-${max + 1}`;
+}
+
+export function createPatient(
+  payload: Omit<Patient, 'id' | 'registrationDate'> & { registrationDate?: string },
+  actorRole: UserRole = 'Admin'
+): Patient {
+  const db = getDb();
+  const patient: Patient = {
+    id: generateNextId('PAT', db.patients, 1001),
+    fullName: payload.fullName.trim(),
+    phone: payload.phone.trim(),
+    email: payload.email.trim().toLowerCase(),
+    dateOfBirth: payload.dateOfBirth,
+    registrationDate: payload.registrationDate || new Date().toISOString().slice(0, 10),
+    notes: payload.notes?.trim() || undefined,
+    preferredLanguage: payload.preferredLanguage || 'en',
+  };
+  db.patients.unshift(patient);
+  logAudit(db, actorRole, 'CREATE_PATIENT', 'patient', patient.id, `Registered patient ${patient.fullName}.`);
+  saveDb(db);
+  return patient;
+}
+
+export function updatePatient(
+  id: string,
+  updates: Partial<Omit<Patient, 'id'>>,
+  actorRole: UserRole = 'Admin'
+): Patient | null {
+  const db = getDb();
+  const idx = db.patients.findIndex((p) => p.id === id);
+  if (idx === -1) return null;
+  db.patients[idx] = {
+    ...db.patients[idx],
+    ...updates,
+    id: db.patients[idx].id,
+  };
+  logAudit(db, actorRole, 'UPDATE_PATIENT', 'patient', id, `Updated patient record ${db.patients[idx].fullName}.`);
+  saveDb(db);
+  return db.patients[idx];
+}
+
+export function createDoctor(
+  payload: Omit<Doctor, 'id'>,
+  actorRole: UserRole = 'Admin'
+): Doctor {
+  const db = getDb();
+  const doctor: Doctor = {
+    ...payload,
+    id: generateNextId('DOC', db.doctors, 101),
+  };
+  db.doctors.push(doctor);
+  logAudit(db, actorRole, 'CREATE_DOCTOR', 'doctor', doctor.id, `Added doctor ${doctor.fullName} (${doctor.specialization}).`);
+  saveDb(db);
+  return doctor;
+}
+
+export function updateDoctor(
+  id: string,
+  updates: Partial<Omit<Doctor, 'id'>>,
+  actorRole: UserRole = 'Admin'
+): Doctor | null {
+  const db = getDb();
+  const idx = db.doctors.findIndex((d) => d.id === id);
+  if (idx === -1) return null;
+  db.doctors[idx] = {
+    ...db.doctors[idx],
+    ...updates,
+    id: db.doctors[idx].id,
+  };
+  logAudit(db, actorRole, 'UPDATE_DOCTOR', 'doctor', id, `Updated doctor ${db.doctors[idx].fullName}.`);
+  saveDb(db);
+  return db.doctors[idx];
+}
+
+export function updateDoctorSchedule(
+  id: string,
+  schedule: DoctorSchedule,
+  actorRole: UserRole = 'Admin'
+): Doctor | null {
+  const db = getDb();
+  const doc = db.doctors.find((d) => d.id === id);
+  if (!doc) return null;
+  doc.schedule = schedule;
+  logAudit(db, actorRole, 'UPDATE_SCHEDULE', 'schedule', id, `Updated schedule for ${doc.fullName}.`);
+  saveDb(db);
+  return doc;
+}
+
+export function createAppointment(
+  payload: {
+    patientId: string;
+    doctorId: string;
+    consultationType: string;
+    date: string;
+    time: string;
+    bookingSource: Appointment['bookingSource'];
+    status?: AppointmentStatus;
+    notes?: string;
+  },
+  actorRole: UserRole = 'Receptionist'
+): { appointment?: Appointment; error?: string } {
+  const db = getDb();
+  const patient = db.patients.find((p) => p.id === payload.patientId);
+  if (!patient) {
+    return { error: 'Patient record not found.' };
+  }
+  const doctor = db.doctors.find((d) => d.id === payload.doctorId);
+  if (!doctor) {
+    return { error: 'Doctor record not found.' };
+  }
+  const validation = validateAppointmentSlot(db, payload.doctorId, payload.date, payload.time);
+  if (!validation.valid) {
+    return { error: validation.reason };
+  }
+
+  const now = new Date().toISOString();
+  const appointment: Appointment = {
+    id: generateNextId('APT', db.appointments, 2001),
+    patientId: patient.id,
+    doctorId: doctor.id,
+    consultationType: payload.consultationType,
+    date: payload.date,
+    time: payload.time,
+    durationMinutes: doctor.schedule.appointmentDuration || 30,
+    fee: doctor.consultationFee,
+    status: payload.status || 'Confirmed',
+    bookingSource: payload.bookingSource,
+    notes: payload.notes?.trim() || undefined,
+    createdAt: now,
+    updatedAt: now,
+  };
+
+  db.appointments.unshift(appointment);
+  logAudit(
+    db,
+    actorRole,
+    'CREATE_APPOINTMENT',
+    'appointment',
+    appointment.id,
+    `Booked ${patient.fullName} with ${doctor.fullName} on ${appointment.date} at ${appointment.time} (${appointment.bookingSource}).`
+  );
+  saveDb(db);
+  return { appointment };
+}
+
+export function updateAppointment(
+  id: string,
+  updates: Partial<Pick<Appointment, 'doctorId' | 'consultationType' | 'date' | 'time' | 'status' | 'notes'>>,
+  actorRole: UserRole = 'Receptionist'
+): { appointment?: Appointment; error?: string } {
+  const db = getDb();
+  const idx = db.appointments.findIndex((a) => a.id === id);
+  if (idx === -1) return { error: 'Appointment not found.' };
+
+  const current = db.appointments[idx];
+  const nextDoctorId = updates.doctorId ?? current.doctorId;
+  const nextDate = updates.date ?? current.date;
+  const nextTime = updates.time ?? current.time;
+  const nextStatus = updates.status ?? current.status;
+
+  // Validate slot when changing doctor, date, time, or un-cancelling an appointment
+  const slotChanged =
+    nextDoctorId !== current.doctorId ||
+    nextDate !== current.date ||
+    nextTime !== current.time ||
+    (current.status === 'Cancelled' && nextStatus !== 'Cancelled');
+
+  if (slotChanged && nextStatus !== 'Cancelled') {
+    const validation = validateAppointmentSlot(db, nextDoctorId, nextDate, nextTime, id);
+    if (!validation.valid) {
+      return { error: validation.reason };
+    }
+  }
+
+  const doctor = db.doctors.find((d) => d.id === nextDoctorId);
+  db.appointments[idx] = {
+    ...current,
+    doctorId: nextDoctorId,
+    consultationType: updates.consultationType ?? current.consultationType,
+    date: nextDate,
+    time: nextTime,
+    status: nextStatus,
+    notes: updates.notes !== undefined ? updates.notes : current.notes,
+    fee: doctor ? doctor.consultationFee : current.fee,
+    durationMinutes: doctor ? doctor.schedule.appointmentDuration : current.durationMinutes,
+    updatedAt: new Date().toISOString(),
+  };
+
+  logAudit(
+    db,
+    actorRole,
+    'UPDATE_APPOINTMENT',
+    'appointment',
+    id,
+    `Updated appointment ${id}: ${nextStatus} (${nextDate} ${nextTime}).`
+  );
+  saveDb(db);
+  return { appointment: db.appointments[idx] };
+}
+
+export function updateSettings(
+  updates: Partial<ClinicSettings>,
+  actorRole: UserRole = 'Admin'
+): ClinicSettings {
+  const db = getDb();
+  db.settings = {
+    ...db.settings,
+    ...updates,
+    updatedAt: new Date().toISOString(),
+  };
+  logAudit(db, actorRole, 'UPDATE_SETTINGS', 'settings', 'CLINIC', 'Updated clinic settings and policies.');
+  saveDb(db);
+  return db.settings;
+}
+
+export function updateConversation(
+  id: string,
+  updates: Partial<Pick<WhatsAppConversation, 'status' | 'assignedTo' | 'humanTakeover' | 'unreadCount'>>,
+  actorRole: UserRole = 'Receptionist'
+): WhatsAppConversation | null {
+  const db = getDb();
+  const conv = db.conversations.find((c) => c.id === id);
+  if (!conv) return null;
+  Object.assign(conv, updates);
+  logAudit(db, actorRole, 'UPDATE_CONVERSATION', 'conversation', id, `Updated WhatsApp conversation ${id} (${conv.status}).`);
+  saveDb(db);
+  return conv;
+}
+
+export function appendConversationMessage(
+  id: string,
+  sender: 'patient' | 'bot' | 'staff',
+  senderName: string,
+  text: string,
+  actorRole: UserRole = 'Receptionist'
+): WhatsAppConversation | null {
+  const db = getDb();
+  const conv = db.conversations.find((c) => c.id === id);
+  if (!conv) return null;
+  const now = new Date().toISOString();
+  conv.messages.push({
+    id: `MSG-${crypto.randomBytes(3).toString('hex')}`,
+    sender,
+    senderName,
+    text,
+    timestamp: now,
+  });
+  conv.lastMessageAt = now;
+  if (sender === 'staff') {
+    conv.unreadCount = 0;
+  }
+  logAudit(db, actorRole, 'MESSAGE_SENT', 'conversation', id, `${senderName} replied in ${conv.contactName}'s thread (DEMO).`);
+  saveDb(db);
+  return conv;
+}
+
+export function createEnquiryConversation(payload: {
+  name: string;
+  phone: string;
+  email?: string;
+  message: string;
+}): WhatsAppConversation {
+  const db = getDb();
+  const now = new Date().toISOString();
+  const conv: WhatsAppConversation = {
+    id: generateNextId('WA', db.conversations, 301),
+    contactName: payload.name.trim(),
+    phone: payload.phone.trim(),
+    email: payload.email?.trim() || undefined,
+    status: 'Pending',
+    assignedTo: 'Unassigned',
+    humanTakeover: false,
+    unreadCount: 1,
+    lastMessageAt: now,
+    tags: ['Website Enquiry'],
+    messages: [
+      {
+        id: `MSG-${crypto.randomBytes(3).toString('hex')}`,
+        sender: 'patient',
+        senderName: payload.name.trim(),
+        text: payload.message.trim(),
+        timestamp: now,
+      },
+    ],
+  };
+  db.conversations.unshift(conv);
+  logAudit(db, 'Patient', 'CREATE_ENQUIRY', 'conversation', conv.id, `New contact enquiry from ${conv.contactName}.`);
+  saveDb(db);
+  return conv;
+}
+
+export function upsertWhatsAppIncomingMessage(payload: {
+  phone: string;
+  contactName: string;
+  text: string;
+}): WhatsAppConversation {
+  const db = getDb();
+  const normalized = payload.phone.replace(/[^\d]/g, '');
+  let conv = db.conversations.find((c) => c.phone.replace(/[^\d]/g, '') === normalized);
+  const now = new Date().toISOString();
+
+  if (!conv) {
+    conv = {
+      id: generateNextId('WA', db.conversations, 301),
+      contactName: payload.contactName.trim() || payload.phone,
+      phone: payload.phone.startsWith('+') ? payload.phone : `+${normalized}`,
+      status: 'Open',
+      assignedTo: 'Unassigned',
+      humanTakeover: false,
+      unreadCount: 1,
+      lastMessageAt: now,
+      tags: ['Live WhatsApp'],
+      messages: [],
+    };
+    db.conversations.unshift(conv);
+  } else {
+    conv.unreadCount = (conv.unreadCount || 0) + 1;
+    conv.lastMessageAt = now;
+    if (!conv.tags.includes('Live WhatsApp')) {
+      conv.tags.push('Live WhatsApp');
+    }
+    if (conv.status === 'Resolved') {
+      conv.status = 'Open';
+    }
+  }
+
+  conv.messages.push({
+    id: `MSG-${crypto.randomBytes(3).toString('hex')}`,
+    sender: 'patient',
+    senderName: conv.contactName,
+    text: payload.text.trim(),
+    timestamp: now,
+  });
+
+  logAudit(db, 'Patient', 'WHATSAPP_INBOUND', 'conversation', conv.id, `Incoming WhatsApp message from ${conv.contactName}.`);
+  saveDb(db);
+  return conv;
+}
+
+export function upsertWhatsAppOutboundMessage(payload: {
+  phone: string;
+  contactName?: string;
+  text: string;
+  role: UserRole;
+  senderName: string;
+}): WhatsAppConversation {
+  const db = getDb();
+  const normalized = payload.phone.replace(/[^\d]/g, '');
+  let conv = db.conversations.find((c) => c.phone.replace(/[^\d]/g, '') === normalized);
+  const now = new Date().toISOString();
+
+  if (!conv) {
+    conv = {
+      id: generateNextId('WA', db.conversations, 301),
+      contactName: payload.contactName?.trim() || `+${normalized}`,
+      phone: `+${normalized}`,
+      status: 'Open',
+      assignedTo: 'Unassigned',
+      humanTakeover: true,
+      unreadCount: 0,
+      lastMessageAt: now,
+      tags: ['Live WhatsApp'],
+      messages: [],
+    };
+    db.conversations.unshift(conv);
+  } else {
+    conv.lastMessageAt = now;
+    if (!conv.tags.includes('Live WhatsApp')) {
+      conv.tags.push('Live WhatsApp');
+    }
+  }
+
+  conv.messages.push({
+    id: `MSG-${crypto.randomBytes(3).toString('hex')}`,
+    sender: 'staff',
+    senderName: payload.senderName,
+    text: payload.text.trim(),
+    timestamp: now,
+  });
+
+  logAudit(db, payload.role, 'WHATSAPP_OUTBOUND', 'conversation', conv.id, `Sent live WhatsApp message to ${conv.phone}.`);
+  saveDb(db);
+  return conv;
+}
+

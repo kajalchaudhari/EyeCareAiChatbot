@@ -1,0 +1,6 @@
+{
+  "name": "EyeCare AI",
+  "description": "AI-powered single eye clinic management system with appointment scheduling, patient portal, Gemini assistant, and WhatsApp inbox preview.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

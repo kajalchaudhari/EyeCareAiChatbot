@@ -1,0 +1,706 @@
+import { Router } from 'express';
+import { z } from 'zod';
+import {
+  appendConversationMessage,
+  calculateDoctorSlots,
+  createAppointment,
+  createDoctor,
+  createEnquiryConversation,
+  createPatient,
+  getDb,
+  resetDemoData,
+  updateAppointment,
+  updateConversation,
+  updateDoctor,
+  updateDoctorSchedule,
+  updatePatient,
+  updateSettings,
+  upsertWhatsAppIncomingMessage,
+  upsertWhatsAppOutboundMessage,
+} from '../db.ts';
+import { runClinicChat } from '../services/geminiService.ts';
+import {
+  checkWhatsAppLiveConnection,
+  getWhatsAppStatus,
+  sendWhatsAppTemplateMessage,
+  sendWhatsAppTextMessage,
+  verifyMetaPayloadSignature,
+  verifyWebhookSignature,
+} from '../services/whatsappService.ts';
+import type { UserRole } from '../types.ts';
+
+const router = Router();
+
+const ROLE_VALUES: readonly UserRole[] = ['Admin', 'Receptionist', 'Doctor', 'Patient'];
+
+function parseRole(headerValue: unknown): UserRole {
+  const val = typeof headerValue === 'string' ? headerValue : '';
+  return (ROLE_VALUES as readonly string[]).includes(val) ? (val as UserRole) : 'Admin';
+}
+
+const patientSchema = z.object({
+  fullName: z.string().trim().min(2, 'Full name is required').max(120),
+  phone: z.string().trim().min(7, 'Valid phone number is required').max(30),
+  email: z.string().trim().email('Valid email address is required').max(160),
+  dateOfBirth: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Use YYYY-MM-DD date format'),
+  notes: z.string().max(500).optional(),
+  preferredLanguage: z.enum(['en', 'hi', 'mr']).optional(),
+});
+
+const scheduleSchema = z.object({
+  workingDays: z.array(z.number().int().min(0).max(6)).min(1, 'Select at least one working day'),
+  startTime: z.string().regex(/^\d{2}:\d{2}$/),
+  endTime: z.string().regex(/^\d{2}:\d{2}$/),
+  lunchBreakStart: z.string().regex(/^\d{2}:\d{2}$/),
+  lunchBreakEnd: z.string().regex(/^\d{2}:\d{2}$/),
+  appointmentDuration: z.number().int().min(15).max(90),
+  blockedSlots: z.array(
+    z.object({
+      id: z.string(),
+      date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+      time: z.string().regex(/^\d{2}:\d{2}$/),
+      reason: z.string().max(120),
+    })
+  ),
+  leaveDates: z.array(z.string().regex(/^\d{4}-\d{2}-\d{2}$/)),
+});
+
+const specializationEnum = z.enum([
+  'General Ophthalmology',
+  'Cataract',
+  'Retina',
+  'Glaucoma',
+  'Cornea',
+  'Pediatric Ophthalmology',
+  'Refractive Surgery',
+]);
+
+const doctorSchema = z.object({
+  fullName: z.string().trim().min(3).max(120),
+  specialization: specializationEnum,
+  secondarySpecializations: z.array(specializationEnum).default([]),
+  qualification: z.string().trim().min(2).max(180),
+  experienceYears: z.number().int().min(0).max(70).default(5),
+  consultationFee: z.number().min(0).max(50000),
+  bio: z.string().trim().max(600).default('Ophthalmology specialist.'),
+  avatarUrl: z.string().max(400).default(''),
+  availabilityStatus: z.enum(['Available', 'On Leave', 'In Surgery', 'Inactive']).default('Available'),
+  active: z.boolean().default(true),
+  languages: z.array(z.string()).default(['English']),
+  schedule: scheduleSchema,
+});
+
+const appointmentCreateSchema = z.object({
+  patientId: z.string().min(1),
+  doctorId: z.string().min(1),
+  consultationType: z.string().trim().min(2).max(120),
+  date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  time: z.string().regex(/^\d{2}:\d{2}$/),
+  bookingSource: z.enum(['Website', 'WhatsApp', 'Receptionist']).default('Receptionist'),
+  status: z.enum(['Pending', 'Confirmed', 'Completed', 'Cancelled', 'No Show']).optional(),
+  notes: z.string().max(500).optional(),
+});
+
+const publicBookingSchema = z.object({
+  doctorId: z.string().min(1),
+  consultationType: z.string().trim().min(2).max(120),
+  date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  time: z.string().regex(/^\d{2}:\d{2}$/),
+  fullName: z.string().trim().min(2).max(120),
+  phone: z.string().trim().min(7).max(30),
+  email: z.string().trim().email().max(160),
+  dateOfBirth: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  notes: z.string().max(500).optional(),
+  bookingSource: z.enum(['Website', 'WhatsApp', 'Receptionist']).optional(),
+});
+
+// Bootstrap entire demo state for fast synchronized UI
+router.get('/bootstrap', (_req, res) => {
+  const db = getDb();
+  res.json({
+    isDemoData: true,
+    persistenceLabel: 'Demo server JSON store (server/data/store.json) — persists across refreshes; replaceable with MySQL.',
+    lastResetAt: db.lastResetAt,
+    settings: db.settings,
+    doctors: db.doctors,
+    patients: db.patients,
+    appointments: db.appointments,
+    conversations: db.conversations,
+    auditLogs: db.auditLogs.slice(0, 40),
+    whatsappStatus: getWhatsAppStatus(),
+  });
+});
+
+// Reset demo data
+router.post('/demo/reset', (req, res) => {
+  const role = parseRole(req.header('x-demo-role'));
+  const db = resetDemoData(role);
+  res.json({
+    ok: true,
+    message: 'Demo dataset reset to initial fictional records.',
+    data: {
+      isDemoData: true,
+      lastResetAt: db.lastResetAt,
+      settings: db.settings,
+      doctors: db.doctors,
+      patients: db.patients,
+      appointments: db.appointments,
+      conversations: db.conversations,
+      auditLogs: db.auditLogs.slice(0, 40),
+      whatsappStatus: getWhatsAppStatus(),
+    },
+  });
+});
+
+// Patients CRUD
+router.get('/patients', (req, res) => {
+  const db = getDb();
+  const q = String(req.query.q || '').trim().toLowerCase();
+  const items = q
+    ? db.patients.filter(
+        (p) =>
+          p.fullName.toLowerCase().includes(q) ||
+          p.id.toLowerCase().includes(q) ||
+          p.phone.toLowerCase().includes(q) ||
+          p.email.toLowerCase().includes(q)
+      )
+    : db.patients;
+  res.json({ patients: items });
+});
+
+router.post('/patients', (req, res) => {
+  const parsed = patientSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid patient details.' });
+    return;
+  }
+  const role = parseRole(req.header('x-demo-role'));
+  const patient = createPatient(parsed.data, role);
+  res.status(201).json({ patient });
+});
+
+router.put('/patients/:id', (req, res) => {
+  const parsed = patientSchema.partial().safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid update payload.' });
+    return;
+  }
+  const role = parseRole(req.header('x-demo-role'));
+  const patient = updatePatient(req.params.id, parsed.data, role);
+  if (!patient) {
+    res.status(404).json({ error: 'Patient not found.' });
+    return;
+  }
+  res.json({ patient });
+});
+
+// Doctors CRUD
+router.get('/doctors', (_req, res) => {
+  res.json({ doctors: getDb().doctors });
+});
+
+router.post('/doctors', (req, res) => {
+  const parsed = doctorSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid doctor details.' });
+    return;
+  }
+  const role = parseRole(req.header('x-demo-role'));
+  const doctor = createDoctor(parsed.data, role);
+  res.status(201).json({ doctor });
+});
+
+router.put('/doctors/:id', (req, res) => {
+  const parsed = doctorSchema.partial().safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid doctor update.' });
+    return;
+  }
+  const role = parseRole(req.header('x-demo-role'));
+  const doctor = updateDoctor(req.params.id, parsed.data, role);
+  if (!doctor) {
+    res.status(404).json({ error: 'Doctor not found.' });
+    return;
+  }
+  res.json({ doctor });
+});
+
+router.put('/doctors/:id/schedule', (req, res) => {
+  const parsed = scheduleSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid schedule configuration.' });
+    return;
+  }
+  const role = parseRole(req.header('x-demo-role'));
+  const doctor = updateDoctorSchedule(req.params.id, parsed.data, role);
+  if (!doctor) {
+    res.status(404).json({ error: 'Doctor not found.' });
+    return;
+  }
+  res.json({ doctor });
+});
+
+// Live available slots endpoint
+router.get('/slots', (req, res) => {
+  const doctorId = String(req.query.doctorId || '');
+  const date = String(req.query.date || '');
+  const excludeAppointmentId = typeof req.query.excludeId === 'string' ? req.query.excludeId : undefined;
+  if (!doctorId || !/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+    res.status(400).json({ error: 'doctorId and date (YYYY-MM-DD) are required.' });
+    return;
+  }
+  const result = calculateDoctorSlots(getDb(), doctorId, date, excludeAppointmentId);
+  res.json(result);
+});
+
+// Appointments CRUD
+router.get('/appointments', (_req, res) => {
+  res.json({ appointments: getDb().appointments });
+});
+
+router.post('/appointments', (req, res) => {
+  const parsed = appointmentCreateSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid appointment fields.' });
+    return;
+  }
+  const role = parseRole(req.header('x-demo-role'));
+  const result = createAppointment(parsed.data, role);
+  if (result.error || !result.appointment) {
+    res.status(409).json({ error: result.error || 'Could not create appointment.' });
+    return;
+  }
+  res.status(201).json({ appointment: result.appointment });
+});
+
+// Public / Portal booking endpoint (reuses or registers patient atomically + prevents double booking)
+router.post('/portal/book', (req, res) => {
+  const parsed = publicBookingSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid booking details.' });
+    return;
+  }
+  const db = getDb();
+  const data = parsed.data;
+  const normalizedEmail = data.email.toLowerCase();
+  const normalizedPhone = data.phone.replace(/\s+/g, '');
+
+  let patient = db.patients.find(
+    (p) =>
+      p.email.toLowerCase() === normalizedEmail ||
+      p.phone.replace(/\s+/g, '') === normalizedPhone
+  );
+
+  if (!patient) {
+    patient = createPatient(
+      {
+        fullName: data.fullName,
+        phone: data.phone,
+        email: data.email,
+        dateOfBirth: data.dateOfBirth,
+        notes: data.notes,
+      },
+      'Patient'
+    );
+  }
+
+  const result = createAppointment(
+    {
+      patientId: patient.id,
+      doctorId: data.doctorId,
+      consultationType: data.consultationType,
+      date: data.date,
+      time: data.time,
+      bookingSource: data.bookingSource || 'Website',
+      status: 'Confirmed',
+      notes: data.notes,
+    },
+    'Patient'
+  );
+
+  if (result.error || !result.appointment) {
+    res.status(409).json({ error: result.error || 'Selected time slot is no longer available.' });
+    return;
+  }
+
+  res.status(201).json({
+    appointment: result.appointment,
+    patient,
+  });
+});
+
+router.patch('/appointments/:id', (req, res) => {
+  const updateSchema = z.object({
+    doctorId: z.string().min(1).optional(),
+    consultationType: z.string().trim().min(2).max(120).optional(),
+    date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+    time: z.string().regex(/^\d{2}:\d{2}$/).optional(),
+    status: z.enum(['Pending', 'Confirmed', 'Completed', 'Cancelled', 'No Show']).optional(),
+    notes: z.string().max(500).optional(),
+  });
+  const parsed = updateSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid appointment update.' });
+    return;
+  }
+  const role = parseRole(req.header('x-demo-role'));
+  const result = updateAppointment(req.params.id, parsed.data, role);
+  if (result.error || !result.appointment) {
+    res.status(result.error === 'Appointment not found.' ? 404 : 409).json({
+      error: result.error || 'Failed to update appointment.',
+    });
+    return;
+  }
+  res.json({ appointment: result.appointment });
+});
+
+// Settings
+router.put('/settings', (req, res) => {
+  const settingsSchema = z.object({
+    clinicName: z.string().trim().min(2).max(120).optional(),
+    logoText: z.string().trim().min(2).max(40).optional(),
+    tagline: z.string().trim().max(180).optional(),
+    address: z.string().trim().max(260).optional(),
+    city: z.string().trim().max(120).optional(),
+    phone: z.string().trim().max(40).optional(),
+    email: z.string().trim().email().max(160).optional(),
+    emergencyContact: z.string().trim().max(120).optional(),
+    openingHours: z
+      .object({
+        weekdays: z.string().max(80),
+        saturday: z.string().max(80),
+        sunday: z.string().max(80),
+      })
+      .optional(),
+    appointmentPolicies: z.array(z.string().max(300)).optional(),
+    services: z
+      .array(
+        z.object({
+          id: z.string(),
+          name: z.string().min(2).max(120),
+          durationMinutes: z.number().int().min(10).max(120),
+          baseFee: z.number().min(0).max(50000),
+          description: z.string().max(300),
+          category: specializationEnum,
+        })
+      )
+      .optional(),
+    holidays: z
+      .array(
+        z.object({
+          id: z.string(),
+          date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+          name: z.string().min(2).max(100),
+        })
+      )
+      .optional(),
+  });
+  const parsed = settingsSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid clinic settings.' });
+    return;
+  }
+  const role = parseRole(req.header('x-demo-role'));
+  const settings = updateSettings(parsed.data, role);
+  res.json({ settings });
+});
+
+// Public contact enquiry -> creates a DEMO conversation in WhatsApp / Enquiries Inbox
+router.post('/enquiries', (req, res) => {
+  const enquirySchema = z.object({
+    name: z.string().trim().min(2).max(120),
+    phone: z.string().trim().min(7).max(30),
+    email: z.string().trim().email().max(160).optional().or(z.literal('')),
+    message: z.string().trim().min(5).max(800),
+  });
+  const parsed = enquirySchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: parsed.error.issues[0]?.message || 'Please complete all required enquiry fields.' });
+    return;
+  }
+  const conversation = createEnquiryConversation(parsed.data);
+  res.status(201).json({ conversation });
+});
+
+// WhatsApp Inbox (DEMO) & Meta Cloud API readiness
+router.get('/whatsapp/status', (_req, res) => {
+  res.json(getWhatsAppStatus());
+});
+
+router.get('/whatsapp/verify-live', async (_req, res) => {
+  try {
+    const result = await checkWhatsAppLiveConnection();
+    res.status(result.connected ? 200 : 400).json(result);
+  } catch (err) {
+    res.status(502).json({
+      connected: false,
+      error: err instanceof Error ? err.message : 'Unable to reach Meta Graph API.',
+    });
+  }
+});
+
+router.post('/whatsapp/send-test', async (req, res) => {
+  const schema = z.object({
+    phone: z
+      .string()
+      .trim()
+      .min(8, 'Enter phone number with country code (e.g. 9198XXXXXXXX).')
+      .max(24),
+    contactName: z.string().trim().max(80).optional(),
+    mode: z.enum(['template', 'text']).default('template'),
+    text: z.string().trim().max(1000).optional(),
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid test message request.' });
+    return;
+  }
+
+  const digits = parsed.data.phone.replace(/[^\d]/g, '');
+  if (digits.length < 8 || digits.length > 15) {
+    res.status(400).json({ error: 'Phone number must include country code (8–15 digits, e.g. 9198XXXXXXXX).' });
+    return;
+  }
+
+  if (parsed.data.mode === 'text' && !parsed.data.text) {
+    res.status(400).json({ error: 'Enter a message to send.' });
+    return;
+  }
+
+  try {
+    const dispatch =
+      parsed.data.mode === 'template'
+        ? await sendWhatsAppTemplateMessage(digits, 'hello_world', 'en_US')
+        : await sendWhatsAppTextMessage(digits, parsed.data.text!);
+
+    const role = parseRole(req.header('x-demo-role'));
+    const recordedText =
+      parsed.data.mode === 'template'
+        ? '[Template: hello_world] Welcome and congratulations! This message demonstrates your ability to send a WhatsApp message notification from the Cloud API.'
+        : parsed.data.text!;
+
+    const conversation = upsertWhatsAppOutboundMessage({
+      phone: digits,
+      contactName: parsed.data.contactName,
+      text: recordedText,
+      role,
+      senderName: 'EyeCare AI (Cloud API)',
+    });
+
+    res.json({
+      ok: true,
+      mode: dispatch.mode,
+      delivered: dispatch.delivered,
+      providerMessageId: dispatch.providerMessageId,
+      note: dispatch.note,
+      conversation,
+    });
+  } catch (err) {
+    res.status(502).json({
+      error: err instanceof Error ? err.message : 'Failed to send test WhatsApp message.',
+    });
+  }
+});
+
+router.get('/whatsapp/webhook', (req, res) => {
+  const mode = typeof req.query['hub.mode'] === 'string' ? req.query['hub.mode'] : undefined;
+  const token = typeof req.query['hub.verify_token'] === 'string' ? req.query['hub.verify_token'] : undefined;
+  const challenge = typeof req.query['hub.challenge'] === 'string' ? req.query['hub.challenge'] : undefined;
+  const result = verifyWebhookSignature(mode, token, challenge);
+  if (result) {
+    res.status(200).send(result);
+    return;
+  }
+  res.status(403).json({ error: 'Webhook verification failed or WHATSAPP_VERIFY_TOKEN is not configured.' });
+});
+
+router.post('/whatsapp/webhook', async (req, res) => {
+  const rawBody = (req as typeof req & { rawBody?: Buffer }).rawBody;
+  const sigHeader = req.header('x-hub-signature-256');
+  if (!verifyMetaPayloadSignature(rawBody, sigHeader)) {
+    res.status(401).json({ error: 'Invalid Meta webhook signature.' });
+    return;
+  }
+
+  const isServerless = Boolean(
+    process.env.NETLIFY === 'true' || process.env.AWS_LAMBDA_FUNCTION_NAME
+  );
+
+  // On persistent servers, acknowledge immediately to avoid retries.
+  // On serverless (Netlify/Lambda), finish processing before responding so the runtime does not freeze mid-reply.
+  if (!isServerless) {
+    res.status(200).send('EVENT_RECEIVED');
+  }
+
+  try {
+    const body = req.body as {
+      object?: string;
+      entry?: Array<{
+        changes?: Array<{
+          value?: {
+            contacts?: Array<{ wa_id?: string; profile?: { name?: string } }>;
+            messages?: Array<{
+              from?: string;
+              type?: string;
+              text?: { body?: string };
+            }>;
+          };
+        }>;
+      }>;
+    };
+
+    if (body?.object === 'whatsapp_business_account') {
+      for (const entry of body.entry ?? []) {
+        for (const change of entry.changes ?? []) {
+          const value = change.value;
+          const contacts = value?.contacts ?? [];
+          for (const msg of value?.messages ?? []) {
+            if (msg.type !== 'text' || !msg.from || !msg.text?.body) continue;
+            const contact = contacts.find((c) => c.wa_id === msg.from);
+            const conv = upsertWhatsAppIncomingMessage({
+              phone: msg.from,
+              contactName: contact?.profile?.name || msg.from,
+              text: msg.text.body,
+            });
+
+            // Auto-reply using EyeCare AI when human takeover is off and Gemini key is present
+            if (!conv.humanTakeover && process.env.GEMINI_API_KEY) {
+              try {
+                const history = conv.messages.slice(-7, -1).map((m) => ({
+                  role: (m.sender === 'patient' ? 'user' : 'assistant') as 'user' | 'assistant',
+                  content: m.text,
+                }));
+                const aiRes = await runClinicChat({
+                  message: msg.text.body,
+                  language: 'en',
+                  history,
+                });
+                appendConversationMessage(conv.id, 'bot', 'EyeCare AI', aiRes.reply, 'Admin');
+                await sendWhatsAppTextMessage(msg.from, aiRes.reply);
+              } catch (aiErr) {
+                console.error('WhatsApp AI auto-reply failed:', aiErr);
+              }
+            }
+          }
+        }
+      }
+    }
+  } catch (err) {
+    console.error('WhatsApp webhook processing error:', err);
+  } finally {
+    if (isServerless && !res.headersSent) {
+      res.status(200).send('EVENT_RECEIVED');
+    }
+  }
+});
+
+router.get('/conversations', (_req, res) => {
+  res.json({
+    conversations: getDb().conversations,
+    whatsappStatus: getWhatsAppStatus(),
+  });
+});
+
+router.patch('/conversations/:id', (req, res) => {
+  const patchSchema = z.object({
+    status: z.enum(['Open', 'Pending', 'Assigned', 'Resolved']).optional(),
+    assignedTo: z.string().trim().max(80).optional(),
+    humanTakeover: z.boolean().optional(),
+    unreadCount: z.number().int().min(0).max(999).optional(),
+  });
+  const parsed = patchSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Invalid conversation update.' });
+    return;
+  }
+  const role = parseRole(req.header('x-demo-role'));
+  const conversation = updateConversation(req.params.id, parsed.data, role);
+  if (!conversation) {
+    res.status(404).json({ error: 'Conversation not found.' });
+    return;
+  }
+  res.json({ conversation });
+});
+
+router.post('/conversations/:id/messages', async (req, res) => {
+  const msgSchema = z.object({
+    text: z.string().trim().min(1).max(1000),
+    sender: z.enum(['staff', 'patient']).default('staff'),
+    senderName: z.string().trim().max(80).optional(),
+  });
+  const parsed = msgSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Message text is required.' });
+    return;
+  }
+  const db = getDb();
+  const existing = db.conversations.find((c) => c.id === req.params.id);
+  if (!existing) {
+    res.status(404).json({ error: 'Conversation not found.' });
+    return;
+  }
+
+  let deliveryNote = 'Stored in DEMO inbox.';
+  if (parsed.data.sender === 'staff') {
+    try {
+      const dispatch = await sendWhatsAppTextMessage(existing.phone, parsed.data.text);
+      deliveryNote = dispatch.note;
+    } catch (err) {
+      res.status(502).json({
+        error: err instanceof Error ? err.message : 'Failed to dispatch WhatsApp message.',
+      });
+      return;
+    }
+  }
+
+  const role = parseRole(req.header('x-demo-role'));
+  const name =
+    parsed.data.senderName ||
+    (parsed.data.sender === 'staff' ? `${role} (Front Desk)` : existing.contactName);
+  const conversation = appendConversationMessage(
+    req.params.id,
+    parsed.data.sender,
+    name,
+    parsed.data.text,
+    role
+  );
+  res.status(201).json({ conversation, deliveryNote });
+});
+
+// Gemini EyeCare AI Chatbot route
+router.post('/chat', async (req, res) => {
+  const chatSchema = z.object({
+    message: z.string().trim().min(1).max(1000),
+    language: z.enum(['en', 'hi', 'mr']).default('en'),
+    history: z
+      .array(
+        z.object({
+          role: z.enum(['user', 'assistant']),
+          content: z.string().max(3000),
+        })
+      )
+      .max(20)
+      .default([]),
+  });
+  const parsed = chatSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Please enter a valid message.' });
+    return;
+  }
+
+  try {
+    const result = await runClinicChat(parsed.data);
+    res.json(result);
+  } catch (err) {
+    const message =
+      err instanceof Error ? err.message : 'Unable to reach the Gemini assistant service.';
+    const isMissingKey = message.includes('GEMINI_API_KEY');
+    res.status(isMissingKey ? 503 : 502).json({
+      error: isMissingKey
+        ? 'Gemini API key is not configured on the server. Add GEMINI_API_KEY in Settings > Secrets.'
+        : `EyeCare AI encountered an error: ${message}`,
+    });
+  }
+});
+
+export default router;
