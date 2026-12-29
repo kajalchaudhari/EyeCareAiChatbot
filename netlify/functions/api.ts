@@ -1,7 +1,7 @@
 import express from 'express';
 import serverless from 'serverless-http';
 import apiRouter from '../../server/routes/api.ts';
-import { getDb } from '../../server/db.ts';
+import { getStorageMode, initDb } from '../../server/db.ts';
 
 const app = express();
 app.set('trust proxy', true);
@@ -15,8 +15,22 @@ app.use(
   })
 );
 
+app.use(async (_req, _res, next) => {
+  try {
+    await initDb();
+    next();
+  } catch (err) {
+    next(err);
+  }
+});
+
 const healthHandler = (_req: express.Request, res: express.Response) => {
-  res.json({ status: 'ok', service: 'eyecare-ai', mode: 'netlify-function' });
+  res.json({
+    status: 'ok',
+    service: 'eyecare-ai',
+    mode: 'netlify-function',
+    storage: getStorageMode(),
+  });
 };
 
 app.get('/api/health', healthHandler);
@@ -43,8 +57,5 @@ app.use(
     res.status(500).json({ error: err.message || 'Internal server error.' });
   }
 );
-
-// Warm store on cold start (automatically uses /tmp or memory on read-only FS)
-getDb();
 
 export const handler = serverless(app);

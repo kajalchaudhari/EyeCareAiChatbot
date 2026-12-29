@@ -16,15 +16,70 @@ import type {
   WhatsAppConversation,
 } from './types.ts';
 import { createSeedDatabase } from './seedData.ts';
+import {
+  initPostgresSchema,
+  isPostgresConfigured,
+  loadAppDatabaseFromPostgres,
+  persistAppointmentPg,
+  persistConversationPg,
+  persistDoctorPg,
+  persistPatientPg,
+  persistSettingsPg,
+  replaceAllDataInPostgres,
+} from './postgres.ts';
 
 const BASE_DIR = typeof import.meta.dirname === 'string' ? import.meta.dirname : path.resolve(process.cwd(), 'server');
 const PRIMARY_DATA_DIR = path.resolve(BASE_DIR, 'data');
 const FALLBACK_DATA_DIR = path.resolve('/tmp', 'eyecare-ai-data');
 
+export type StorageMode = 'postgres' | 'json-demo';
+
 let activeDataDir = PRIMARY_DATA_DIR;
 let readOnlyMemoryOnly = false;
 let warnedPersistence = false;
 let memoryDb: AppDatabase | null = null;
+let storageMode: StorageMode = 'json-demo';
+let initPromise: Promise<void> | null = null;
+let pgWriteQueue: Promise<void> = Promise.resolve();
+let lastWritePromise: Promise<void> = Promise.resolve();
+
+function enqueuePgWrite(label: string, fn: () => Promise<void>): void {
+  if (storageMode !== 'postgres') return;
+  const run = pgWriteQueue.then(fn);
+  pgWriteQueue = run.catch((err) => {
+    console.error(`[PostgreSQL] Write failed (${label}):`, err instanceof Error ? err.message : err);
+  });
+  lastWritePromise = run;
+}
+
+export async function flushDb(): Promise<void> {
+  if (storageMode !== 'postgres') return;
+  const pending = lastWritePromise;
+  try {
+    await pending;
+  } catch (err) {
+    try {
+      const fresh = await loadAppDatabaseFromPostgres();
+      if (fresh) memoryDb = fresh;
+    } catch (reloadErr) {
+      console.error(
+        '[PostgreSQL] Reload after failed write also failed:',
+        reloadErr instanceof Error ? reloadErr.message : reloadErr
+      );
+    }
+    throw err;
+  }
+}
+
+export function getStorageMode(): StorageMode {
+  return storageMode;
+}
+
+export function getPersistenceLabel(): string {
+  return storageMode === 'postgres'
+    ? 'PostgreSQL database (DATABASE_URL) — persistent relational storage.'
+    : 'Demo server JSON store (server/data/store.json) — set DATABASE_URL to use PostgreSQL.';
+}
 
 function getDataFile(dir = activeDataDir): string {
   return path.join(dir, 'store.json');
@@ -63,9 +118,7 @@ function persist(db: AppDatabase): void {
   }
 }
 
-export function getDb(): AppDatabase {
-  if (memoryDb) return memoryDb;
-
+function loadJsonDb(): AppDatabase {
   for (const dir of [PRIMARY_DATA_DIR, FALLBACK_DATA_DIR]) {
     const file = getDataFile(dir);
     if (fs.existsSync(file)) {
@@ -88,9 +141,54 @@ export function getDb(): AppDatabase {
   return memoryDb;
 }
 
+export async function initDb(): Promise<void> {
+  if (memoryDb) return;
+  if (initPromise) {
+    await initPromise;
+    return;
+  }
+
+  initPromise = (async () => {
+    if (isPostgresConfigured()) {
+      await initPostgresSchema();
+      const loaded = await loadAppDatabaseFromPostgres();
+      if (loaded) {
+        memoryDb = loaded;
+      } else {
+        const seeded = createSeedDatabase();
+        await replaceAllDataInPostgres(seeded);
+        memoryDb = seeded;
+      }
+      storageMode = 'postgres';
+      console.log(
+        `[DB] PostgreSQL connected (${memoryDb.doctors.length} doctors, ${memoryDb.patients.length} patients, ${memoryDb.appointments.length} appointments).`
+      );
+      return;
+    }
+
+    storageMode = 'json-demo';
+    loadJsonDb();
+    console.log('[DB] DATABASE_URL not set; using local JSON store (server/data/store.json).');
+  })();
+
+  try {
+    await initPromise;
+  } catch (err) {
+    initPromise = null;
+    throw err;
+  }
+}
+
+export function getDb(): AppDatabase {
+  if (memoryDb) return memoryDb;
+  return loadJsonDb();
+}
+
 export function saveDb(db: AppDatabase): void {
   memoryDb = db;
-  persist(db);
+  if (storageMode === 'json-demo') {
+    persist(db);
+  }
 }
 
 export function resetDemoData(actorRole: UserRole = 'Admin'): AppDatabase {
@@ -105,6 +203,7 @@ export function resetDemoData(actorRole: UserRole = 'Admin'): AppDatabase {
     summary: 'Demo dataset reset to initial fictional records.',
   });
   saveDb(fresh);
+  enqueuePgWrite('resetDemoData', () => replaceAllDataInPostgres(fresh));
   return fresh;
 }
 
@@ -115,8 +214,8 @@ export function logAudit(
   entityType: AuditLogEntry['entityType'],
   entityId: string,
   summary: string
-): void {
-  db.auditLogs.unshift({
+): AuditLogEntry {
+  const entry: AuditLogEntry = {
     id: `AUD-${crypto.randomBytes(3).toString('hex').toUpperCase()}`,
     timestamp: new Date().toISOString(),
     actorRole,
@@ -124,10 +223,12 @@ export function logAudit(
     entityType,
     entityId,
     summary,
-  });
+  };
+  db.auditLogs.unshift(entry);
   if (db.auditLogs.length > 200) {
     db.auditLogs = db.auditLogs.slice(0, 200);
   }
+  return entry;
 }
 
 function timeToMinutes(t: string): number {
@@ -321,8 +422,9 @@ export function createPatient(
     preferredLanguage: payload.preferredLanguage || 'en',
   };
   db.patients.unshift(patient);
-  logAudit(db, actorRole, 'CREATE_PATIENT', 'patient', patient.id, `Registered patient ${patient.fullName}.`);
+  const audit = logAudit(db, actorRole, 'CREATE_PATIENT', 'patient', patient.id, `Registered patient ${patient.fullName}.`);
   saveDb(db);
+  enqueuePgWrite('createPatient', () => persistPatientPg(patient, audit));
   return patient;
 }
 
@@ -339,9 +441,11 @@ export function updatePatient(
     ...updates,
     id: db.patients[idx].id,
   };
-  logAudit(db, actorRole, 'UPDATE_PATIENT', 'patient', id, `Updated patient record ${db.patients[idx].fullName}.`);
+  const patient = db.patients[idx];
+  const audit = logAudit(db, actorRole, 'UPDATE_PATIENT', 'patient', id, `Updated patient record ${patient.fullName}.`);
   saveDb(db);
-  return db.patients[idx];
+  enqueuePgWrite('updatePatient', () => persistPatientPg(patient, audit));
+  return patient;
 }
 
 export function createDoctor(
@@ -354,8 +458,9 @@ export function createDoctor(
     id: generateNextId('DOC', db.doctors, 101),
   };
   db.doctors.push(doctor);
-  logAudit(db, actorRole, 'CREATE_DOCTOR', 'doctor', doctor.id, `Added doctor ${doctor.fullName} (${doctor.specialization}).`);
+  const audit = logAudit(db, actorRole, 'CREATE_DOCTOR', 'doctor', doctor.id, `Added doctor ${doctor.fullName} (${doctor.specialization}).`);
   saveDb(db);
+  enqueuePgWrite('createDoctor', () => persistDoctorPg(doctor, audit));
   return doctor;
 }
 
@@ -372,9 +477,11 @@ export function updateDoctor(
     ...updates,
     id: db.doctors[idx].id,
   };
-  logAudit(db, actorRole, 'UPDATE_DOCTOR', 'doctor', id, `Updated doctor ${db.doctors[idx].fullName}.`);
+  const doctor = db.doctors[idx];
+  const audit = logAudit(db, actorRole, 'UPDATE_DOCTOR', 'doctor', id, `Updated doctor ${doctor.fullName}.`);
   saveDb(db);
-  return db.doctors[idx];
+  enqueuePgWrite('updateDoctor', () => persistDoctorPg(doctor, audit));
+  return doctor;
 }
 
 export function updateDoctorSchedule(
@@ -386,8 +493,9 @@ export function updateDoctorSchedule(
   const doc = db.doctors.find((d) => d.id === id);
   if (!doc) return null;
   doc.schedule = schedule;
-  logAudit(db, actorRole, 'UPDATE_SCHEDULE', 'schedule', id, `Updated schedule for ${doc.fullName}.`);
+  const audit = logAudit(db, actorRole, 'UPDATE_SCHEDULE', 'schedule', id, `Updated schedule for ${doc.fullName}.`);
   saveDb(db);
+  enqueuePgWrite('updateDoctorSchedule', () => persistDoctorPg(doc, audit));
   return doc;
 }
 
@@ -436,7 +544,7 @@ export function createAppointment(
   };
 
   db.appointments.unshift(appointment);
-  logAudit(
+  const audit = logAudit(
     db,
     actorRole,
     'CREATE_APPOINTMENT',
@@ -445,6 +553,7 @@ export function createAppointment(
     `Booked ${patient.fullName} with ${doctor.fullName} on ${appointment.date} at ${appointment.time} (${appointment.bookingSource}).`
   );
   saveDb(db);
+  enqueuePgWrite('createAppointment', () => persistAppointmentPg(appointment, audit));
   return { appointment };
 }
 
@@ -491,7 +600,8 @@ export function updateAppointment(
     updatedAt: new Date().toISOString(),
   };
 
-  logAudit(
+  const updatedAppointment = db.appointments[idx];
+  const audit = logAudit(
     db,
     actorRole,
     'UPDATE_APPOINTMENT',
@@ -500,7 +610,8 @@ export function updateAppointment(
     `Updated appointment ${id}: ${nextStatus} (${nextDate} ${nextTime}).`
   );
   saveDb(db);
-  return { appointment: db.appointments[idx] };
+  enqueuePgWrite('updateAppointment', () => persistAppointmentPg(updatedAppointment, audit));
+  return { appointment: updatedAppointment };
 }
 
 export function updateSettings(
@@ -513,9 +624,11 @@ export function updateSettings(
     ...updates,
     updatedAt: new Date().toISOString(),
   };
-  logAudit(db, actorRole, 'UPDATE_SETTINGS', 'settings', 'CLINIC', 'Updated clinic settings and policies.');
+  const settings = db.settings;
+  const audit = logAudit(db, actorRole, 'UPDATE_SETTINGS', 'settings', 'CLINIC', 'Updated clinic settings and policies.');
   saveDb(db);
-  return db.settings;
+  enqueuePgWrite('updateSettings', () => persistSettingsPg(settings, audit));
+  return settings;
 }
 
 export function updateConversation(
@@ -527,8 +640,9 @@ export function updateConversation(
   const conv = db.conversations.find((c) => c.id === id);
   if (!conv) return null;
   Object.assign(conv, updates);
-  logAudit(db, actorRole, 'UPDATE_CONVERSATION', 'conversation', id, `Updated WhatsApp conversation ${id} (${conv.status}).`);
+  const audit = logAudit(db, actorRole, 'UPDATE_CONVERSATION', 'conversation', id, `Updated WhatsApp conversation ${id} (${conv.status}).`);
   saveDb(db);
+  enqueuePgWrite('updateConversation', () => persistConversationPg(conv, undefined, audit));
   return conv;
 }
 
@@ -543,19 +657,21 @@ export function appendConversationMessage(
   const conv = db.conversations.find((c) => c.id === id);
   if (!conv) return null;
   const now = new Date().toISOString();
-  conv.messages.push({
+  const message = {
     id: `MSG-${crypto.randomBytes(3).toString('hex')}`,
     sender,
     senderName,
     text,
     timestamp: now,
-  });
+  };
+  conv.messages.push(message);
   conv.lastMessageAt = now;
   if (sender === 'staff') {
     conv.unreadCount = 0;
   }
-  logAudit(db, actorRole, 'MESSAGE_SENT', 'conversation', id, `${senderName} replied in ${conv.contactName}'s thread (DEMO).`);
+  const audit = logAudit(db, actorRole, 'MESSAGE_SENT', 'conversation', id, `${senderName} replied in ${conv.contactName}'s thread.`);
   saveDb(db);
+  enqueuePgWrite('appendConversationMessage', () => persistConversationPg(conv, message, audit));
   return conv;
 }
 
@@ -567,6 +683,13 @@ export function createEnquiryConversation(payload: {
 }): WhatsAppConversation {
   const db = getDb();
   const now = new Date().toISOString();
+  const message = {
+    id: `MSG-${crypto.randomBytes(3).toString('hex')}`,
+    sender: 'patient' as const,
+    senderName: payload.name.trim(),
+    text: payload.message.trim(),
+    timestamp: now,
+  };
   const conv: WhatsAppConversation = {
     id: generateNextId('WA', db.conversations, 301),
     contactName: payload.name.trim(),
@@ -578,19 +701,12 @@ export function createEnquiryConversation(payload: {
     unreadCount: 1,
     lastMessageAt: now,
     tags: ['Website Enquiry'],
-    messages: [
-      {
-        id: `MSG-${crypto.randomBytes(3).toString('hex')}`,
-        sender: 'patient',
-        senderName: payload.name.trim(),
-        text: payload.message.trim(),
-        timestamp: now,
-      },
-    ],
+    messages: [message],
   };
   db.conversations.unshift(conv);
-  logAudit(db, 'Patient', 'CREATE_ENQUIRY', 'conversation', conv.id, `New contact enquiry from ${conv.contactName}.`);
+  const audit = logAudit(db, 'Patient', 'CREATE_ENQUIRY', 'conversation', conv.id, `New contact enquiry from ${conv.contactName}.`);
   saveDb(db);
+  enqueuePgWrite('createEnquiryConversation', () => persistConversationPg(conv, message, audit));
   return conv;
 }
 
@@ -629,16 +745,18 @@ export function upsertWhatsAppIncomingMessage(payload: {
     }
   }
 
-  conv.messages.push({
+  const message = {
     id: `MSG-${crypto.randomBytes(3).toString('hex')}`,
-    sender: 'patient',
+    sender: 'patient' as const,
     senderName: conv.contactName,
     text: payload.text.trim(),
     timestamp: now,
-  });
+  };
+  conv.messages.push(message);
 
-  logAudit(db, 'Patient', 'WHATSAPP_INBOUND', 'conversation', conv.id, `Incoming WhatsApp message from ${conv.contactName}.`);
+  const audit = logAudit(db, 'Patient', 'WHATSAPP_INBOUND', 'conversation', conv.id, `Incoming WhatsApp message from ${conv.contactName}.`);
   saveDb(db);
+  enqueuePgWrite('upsertWhatsAppIncomingMessage', () => persistConversationPg(conv!, message, audit));
   return conv;
 }
 
@@ -675,16 +793,18 @@ export function upsertWhatsAppOutboundMessage(payload: {
     }
   }
 
-  conv.messages.push({
+  const message = {
     id: `MSG-${crypto.randomBytes(3).toString('hex')}`,
-    sender: 'staff',
+    sender: 'staff' as const,
     senderName: payload.senderName,
     text: payload.text.trim(),
     timestamp: now,
-  });
+  };
+  conv.messages.push(message);
 
-  logAudit(db, payload.role, 'WHATSAPP_OUTBOUND', 'conversation', conv.id, `Sent live WhatsApp message to ${conv.phone}.`);
+  const audit = logAudit(db, payload.role, 'WHATSAPP_OUTBOUND', 'conversation', conv.id, `Sent live WhatsApp message to ${conv.phone}.`);
   saveDb(db);
+  enqueuePgWrite('upsertWhatsAppOutboundMessage', () => persistConversationPg(conv!, message, audit));
   return conv;
 }
 
@@ -697,6 +817,7 @@ export function setConversationPendingDraft(
   if (!conv) return null;
   conv.pendingBookingDraft = draft;
   saveDb(db);
+  enqueuePgWrite('setConversationPendingDraft', () => persistConversationPg(conv));
   return conv;
 }
 

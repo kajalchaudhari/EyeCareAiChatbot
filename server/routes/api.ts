@@ -8,7 +8,9 @@ import {
   createEnquiryConversation,
   createPatient,
   findOrCreateWhatsAppPatient,
+  flushDb,
   getDb,
+  getPersistenceLabel,
   resetDemoData,
   setConversationPendingDraft,
   updateAppointment,
@@ -39,6 +41,17 @@ const ROLE_VALUES: readonly UserRole[] = ['Admin', 'Receptionist', 'Doctor', 'Pa
 function parseRole(headerValue: unknown): UserRole {
   const val = typeof headerValue === 'string' ? headerValue : '';
   return (ROLE_VALUES as readonly string[]).includes(val) ? (val as UserRole) : 'Admin';
+}
+
+async function commitDb(res: import('express').Response): Promise<boolean> {
+  try {
+    await flushDb();
+    return true;
+  } catch (err) {
+    console.error('[DB] Commit failed:', err instanceof Error ? err.message : err);
+    res.status(500).json({ error: 'Database write failed. Please check the PostgreSQL connection and try again.' });
+    return false;
+  }
 }
 
 const patientSchema = z.object({
@@ -122,7 +135,7 @@ router.get('/bootstrap', (_req, res) => {
   const db = getDb();
   res.json({
     isDemoData: true,
-    persistenceLabel: 'Demo server JSON store (server/data/store.json) — persists across refreshes; replaceable with MySQL.',
+    persistenceLabel: getPersistenceLabel(),
     lastResetAt: db.lastResetAt,
     settings: db.settings,
     doctors: db.doctors,
@@ -135,9 +148,10 @@ router.get('/bootstrap', (_req, res) => {
 });
 
 // Reset demo data
-router.post('/demo/reset', (req, res) => {
+router.post('/demo/reset', async (req, res) => {
   const role = parseRole(req.header('x-demo-role'));
   const db = resetDemoData(role);
+  if (!(await commitDb(res))) return;
   res.json({
     ok: true,
     message: 'Demo dataset reset to initial fictional records.',
@@ -171,7 +185,7 @@ router.get('/patients', (req, res) => {
   res.json({ patients: items });
 });
 
-router.post('/patients', (req, res) => {
+router.post('/patients', async (req, res) => {
   const parsed = patientSchema.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid patient details.' });
@@ -179,10 +193,11 @@ router.post('/patients', (req, res) => {
   }
   const role = parseRole(req.header('x-demo-role'));
   const patient = createPatient(parsed.data, role);
+  if (!(await commitDb(res))) return;
   res.status(201).json({ patient });
 });
 
-router.put('/patients/:id', (req, res) => {
+router.put('/patients/:id', async (req, res) => {
   const parsed = patientSchema.partial().safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid update payload.' });
@@ -194,6 +209,7 @@ router.put('/patients/:id', (req, res) => {
     res.status(404).json({ error: 'Patient not found.' });
     return;
   }
+  if (!(await commitDb(res))) return;
   res.json({ patient });
 });
 
@@ -202,7 +218,7 @@ router.get('/doctors', (_req, res) => {
   res.json({ doctors: getDb().doctors });
 });
 
-router.post('/doctors', (req, res) => {
+router.post('/doctors', async (req, res) => {
   const parsed = doctorSchema.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid doctor details.' });
@@ -210,10 +226,11 @@ router.post('/doctors', (req, res) => {
   }
   const role = parseRole(req.header('x-demo-role'));
   const doctor = createDoctor(parsed.data, role);
+  if (!(await commitDb(res))) return;
   res.status(201).json({ doctor });
 });
 
-router.put('/doctors/:id', (req, res) => {
+router.put('/doctors/:id', async (req, res) => {
   const parsed = doctorSchema.partial().safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid doctor update.' });
@@ -225,10 +242,11 @@ router.put('/doctors/:id', (req, res) => {
     res.status(404).json({ error: 'Doctor not found.' });
     return;
   }
+  if (!(await commitDb(res))) return;
   res.json({ doctor });
 });
 
-router.put('/doctors/:id/schedule', (req, res) => {
+router.put('/doctors/:id/schedule', async (req, res) => {
   const parsed = scheduleSchema.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid schedule configuration.' });
@@ -240,6 +258,7 @@ router.put('/doctors/:id/schedule', (req, res) => {
     res.status(404).json({ error: 'Doctor not found.' });
     return;
   }
+  if (!(await commitDb(res))) return;
   res.json({ doctor });
 });
 
@@ -261,7 +280,7 @@ router.get('/appointments', (_req, res) => {
   res.json({ appointments: getDb().appointments });
 });
 
-router.post('/appointments', (req, res) => {
+router.post('/appointments', async (req, res) => {
   const parsed = appointmentCreateSchema.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid appointment fields.' });
@@ -273,11 +292,12 @@ router.post('/appointments', (req, res) => {
     res.status(409).json({ error: result.error || 'Could not create appointment.' });
     return;
   }
+  if (!(await commitDb(res))) return;
   res.status(201).json({ appointment: result.appointment });
 });
 
 // Public / Portal booking endpoint (reuses or registers patient atomically + prevents double booking)
-router.post('/portal/book', (req, res) => {
+router.post('/portal/book', async (req, res) => {
   const parsed = publicBookingSchema.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid booking details.' });
@@ -326,6 +346,7 @@ router.post('/portal/book', (req, res) => {
     return;
   }
 
+  if (!(await commitDb(res))) return;
   res.status(201).json({
     appointment: result.appointment,
     patient,
@@ -428,11 +449,12 @@ router.patch('/appointments/:id', async (req, res) => {
     }
   }
 
+  if (!(await commitDb(res))) return;
   res.json({ appointment: updated, whatsappNotification });
 });
 
 // Settings
-router.put('/settings', (req, res) => {
+router.put('/settings', async (req, res) => {
   const settingsSchema = z.object({
     clinicName: z.string().trim().min(2).max(120).optional(),
     logoText: z.string().trim().min(2).max(40).optional(),
@@ -479,11 +501,12 @@ router.put('/settings', (req, res) => {
   }
   const role = parseRole(req.header('x-demo-role'));
   const settings = updateSettings(parsed.data, role);
+  if (!(await commitDb(res))) return;
   res.json({ settings });
 });
 
 // Public contact enquiry -> creates a DEMO conversation in WhatsApp / Enquiries Inbox
-router.post('/enquiries', (req, res) => {
+router.post('/enquiries', async (req, res) => {
   const enquirySchema = z.object({
     name: z.string().trim().min(2).max(120),
     phone: z.string().trim().min(7).max(30),
@@ -496,6 +519,7 @@ router.post('/enquiries', (req, res) => {
     return;
   }
   const conversation = createEnquiryConversation(parsed.data);
+  if (!(await commitDb(res))) return;
   res.status(201).json({ conversation });
 });
 
@@ -563,6 +587,7 @@ router.post('/whatsapp/send-test', async (req, res) => {
       role,
       senderName: 'EyeCare AI (Cloud API)',
     });
+    await flushDb();
 
     res.json({
       ok: true,
@@ -792,6 +817,7 @@ router.post('/whatsapp/webhook', async (req, res) => {
         }
       }
     }
+    await flushDb();
   } catch (err) {
     console.error('WhatsApp webhook processing error:', err);
   } finally {
@@ -808,7 +834,7 @@ router.get('/conversations', (_req, res) => {
   });
 });
 
-router.patch('/conversations/:id', (req, res) => {
+router.patch('/conversations/:id', async (req, res) => {
   const patchSchema = z.object({
     status: z.enum(['Open', 'Pending', 'Assigned', 'Resolved']).optional(),
     assignedTo: z.string().trim().max(80).optional(),
@@ -826,6 +852,7 @@ router.patch('/conversations/:id', (req, res) => {
     res.status(404).json({ error: 'Conversation not found.' });
     return;
   }
+  if (!(await commitDb(res))) return;
   res.json({ conversation });
 });
 
@@ -871,6 +898,7 @@ router.post('/conversations/:id/messages', async (req, res) => {
     parsed.data.text,
     role
   );
+  if (!(await commitDb(res))) return;
   res.status(201).json({ conversation, deliveryNote });
 });
 

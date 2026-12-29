@@ -3,15 +3,15 @@ import express from 'express';
 import path from 'path';
 import fs from 'fs';
 import apiRouter from './server/routes/api.ts';
-import { getDb } from './server/db.ts';
+import { getStorageMode, initDb } from './server/db.ts';
 
 const PORT = Number(process.env.PORT || 3000);
 const isProduction = process.env.NODE_ENV === 'production';
 const ROOT_DIR = typeof import.meta.dirname === 'string' ? import.meta.dirname : process.cwd();
 
 async function startServer() {
-  // Initialize demo store on boot (falls back to /tmp or memory if disk is read-only)
-  getDb();
+  // Initialize PostgreSQL (when DATABASE_URL is set) or demo JSON fallback store
+  await initDb();
 
   const app = express();
   app.set('trust proxy', true);
@@ -25,7 +25,11 @@ async function startServer() {
   );
 
   app.get('/api/health', (_req, res) => {
-    res.json({ status: 'ok', service: 'eyecare-ai', mode: 'demo-local-store' });
+    res.json({
+      status: 'ok',
+      service: 'eyecare-ai',
+      storage: getStorageMode(),
+    });
   });
 
   app.use('/api', apiRouter);
