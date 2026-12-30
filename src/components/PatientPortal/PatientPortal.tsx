@@ -43,6 +43,7 @@ export function PatientPortal({
   const [bookingService, setBookingService] = useState<string | undefined>(undefined);
   const [bookingDoctorId, setBookingDoctorId] = useState<string | undefined>(undefined);
   const [chatOpen, setChatOpen] = useState(false);
+  const [privacyOpen, setPrivacyOpen] = useState(false);
   const [lookupQuery, setLookupQuery] = useState('');
   const [recentBookingIds, setRecentBookingIds] = useState<string[]>([]);
 
@@ -102,7 +103,7 @@ export function PatientPortal({
       await onRefresh();
       setContactSent(true);
       setContactForm({ name: '', phone: '', email: '', message: '' });
-      showToast('Enquiry received! Our reception desk can see it in the Demo Inbox.');
+      showToast('Enquiry received! Our front desk team will reach out shortly.');
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Please check your enquiry details.', 'error');
     } finally {
@@ -354,7 +355,7 @@ export function PatientPortal({
             <div>
               <h1 className="text-3xl font-bold tracking-tight text-slate-900">Our Doctors</h1>
               <p className="text-sm text-slate-600 mt-1">
-                Experienced specialists practicing at {settings.clinicName} (fictional demo profiles)
+                Experienced specialists practicing at {settings.clinicName}.
               </p>
             </div>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
@@ -445,6 +446,7 @@ export function PatientPortal({
                 await onRefresh();
               }}
               onViewMyAppointments={() => setTab('my-appointments')}
+              onOpenPrivacy={() => setPrivacyOpen(true)}
             />
           </section>
         )}
@@ -455,7 +457,7 @@ export function PatientPortal({
             <div>
               <h1 className="text-3xl font-bold tracking-tight text-slate-900">My Appointments</h1>
               <p className="text-sm text-slate-600 mt-1">
-                Search by Appointment ID, phone, email, or name to view or cancel a demo booking.
+                Search by Appointment ID, phone, email, or name to view or cancel a booking.
               </p>
             </div>
             <div className="relative">
@@ -464,7 +466,7 @@ export function PatientPortal({
                 type="search"
                 value={lookupQuery}
                 onChange={(e) => setLookupQuery(e.target.value)}
-                placeholder="e.g., APT-2015 or aarav.patel@demo.local"
+                placeholder="e.g., APT-2015 or your email / phone"
                 className="w-full h-11 pl-10 pr-4 rounded-xl bg-white border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-[#2563EB]/25 focus:border-[#2563EB]"
               />
             </div>
@@ -554,7 +556,7 @@ export function PatientPortal({
               <h2 className="text-lg font-semibold text-slate-900">Send an Enquiry</h2>
               {contactSent && (
                 <p className="text-xs text-emerald-800 bg-emerald-50 border border-emerald-200 rounded-lg px-3 py-2">
-                  Thank you! Your message has been routed to the clinic inbox (DEMO).
+                  Thank you! Your message has been sent to our clinic front desk.
                 </p>
               )}
               <div>
@@ -617,10 +619,17 @@ export function PatientPortal({
           <div>
             <p className="font-semibold text-slate-900">{settings.clinicName}</p>
             <p className="mt-0.5">
-              Demo application with fictional clinic data · {settings.address}, {settings.city}
+              {settings.address}, {settings.city}
             </p>
           </div>
-          <div className="flex items-center gap-4">
+          <div className="flex flex-wrap items-center gap-4">
+            <button
+              type="button"
+              onClick={() => setPrivacyOpen(true)}
+              className="hover:text-slate-900 transition-colors"
+            >
+              Privacy &amp; Terms
+            </button>
             <button
               type="button"
               onClick={() => setChatOpen(true)}
@@ -666,8 +675,84 @@ export function PatientPortal({
               <X className="w-4 h-4" />
             </button>
           </div>
+          <p className="px-4 py-1.5 bg-amber-50 border-b border-amber-200/70 text-[11px] text-amber-900 shrink-0">
+            For clinic info &amp; scheduling only — not medical advice. For emergencies call {settings.emergencyContact}.
+          </p>
           <div className="flex-1 min-h-0 flex flex-col">
             <ChatbotView settings={settings} onRefreshData={onRefresh} compact />
+          </div>
+        </div>
+      )}
+
+      {/* Privacy Policy & Terms Modal */}
+      {privacyOpen && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="privacy-modal-title"
+          onClick={() => setPrivacyOpen(false)}
+        >
+          <div
+            className="bg-white rounded-2xl border border-slate-200 shadow-2xl max-w-lg w-full max-h-[85vh] flex flex-col overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between shrink-0">
+              <h2 id="privacy-modal-title" className="text-lg font-bold text-slate-900">
+                Privacy Policy &amp; Terms
+              </h2>
+              <button
+                type="button"
+                onClick={() => setPrivacyOpen(false)}
+                aria-label="Close privacy policy"
+                className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="p-6 overflow-y-auto space-y-4 text-sm text-slate-600 leading-relaxed">
+              <div>
+                <h3 className="text-sm font-semibold text-slate-900">1. Information We Collect</h3>
+                <p className="mt-1">
+                  When you book an appointment or submit an enquiry at {settings.clinicName}, we collect your name, phone number, email address, date of birth, selected service/doctor, and any optional notes you choose to share.
+                </p>
+              </div>
+              <div>
+                <h3 className="text-sm font-semibold text-slate-900">2. How We Use Your Data</h3>
+                <p className="mt-1">
+                  Your details are used strictly to schedule, manage, and confirm appointments and respond to front-desk enquiries. We do not sell or share your personal information with third-party advertisers.
+                </p>
+              </div>
+              <div>
+                <h3 className="text-sm font-semibold text-slate-900">3. WhatsApp Notifications &amp; Consent</h3>
+                <p className="mt-1">
+                  Appointment confirmations, reschedule updates, cancellations, and reminders are sent on WhatsApp only if you opt in during booking or message the clinic directly on WhatsApp. Reply <span className="font-mono font-semibold text-slate-800">STOP</span> anytime to unsubscribe.
+                </p>
+              </div>
+              <div>
+                <h3 className="text-sm font-semibold text-slate-900">4. AI Assistant Disclaimer</h3>
+                <p className="mt-1">
+                  EyeCare AI is an automated scheduling and clinic information assistant. It does not provide medical advice, diagnosis, or prescriptions. For urgent symptoms such as sudden vision loss, severe pain, or eye injury, contact our emergency line ({settings.emergencyContact}) or visit the nearest hospital immediately.
+                </p>
+              </div>
+              <div>
+                <h3 className="text-sm font-semibold text-slate-900">5. Your Privacy Rights</h3>
+                <p className="mt-1">
+                  In accordance with applicable data protection laws (including India&apos;s DPDP Act, 2023), you may request access, correction, or deletion of your personal details by contacting {settings.clinicName} at{' '}
+                  <span className="font-medium text-slate-800">{settings.email}</span> or{' '}
+                  <span className="font-mono text-slate-800">{settings.phone}</span>.
+                </p>
+              </div>
+            </div>
+            <div className="px-6 py-3.5 border-t border-slate-100 bg-slate-50 flex justify-end shrink-0">
+              <button
+                type="button"
+                onClick={() => setPrivacyOpen(false)}
+                className="px-4 py-2 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-semibold"
+              >
+                Close
+              </button>
+            </div>
           </div>
         </div>
       )}

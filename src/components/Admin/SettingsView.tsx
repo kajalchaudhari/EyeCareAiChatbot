@@ -1,11 +1,15 @@
 import React, { useEffect, useState } from 'react';
 import { Save, RotateCcw, Plus, Trash2 } from 'lucide-react';
-import type { ClinicSettings, ConsultationService, Specialization } from '../../types.ts';
+import type { ClinicSettings, ConsultationService, Doctor, Specialization } from '../../types.ts';
 import { apiClient } from '../../services/apiClient.ts';
 import { useToast } from '../Layout/ToastProvider.tsx';
+import { StaffAccountsCard } from './StaffAccountsCard.tsx';
 
 interface SettingsViewProps {
   settings: ClinicSettings;
+  doctors: Doctor[];
+  currentUserId: string;
+  isDemoData: boolean;
   persistenceLabel: string;
   onRefresh: () => Promise<void>;
   onResetDemo: () => Promise<void>;
@@ -13,6 +17,9 @@ interface SettingsViewProps {
 
 export function SettingsView({
   settings,
+  doctors,
+  currentUserId,
+  isDemoData,
   persistenceLabel,
   onRefresh,
   onResetDemo,
@@ -91,6 +98,7 @@ export function SettingsView({
   };
 
   return (
+    <div className="space-y-6">
     <form onSubmit={handleSave} className="space-y-6 max-w-4xl">
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
         <div>
@@ -333,44 +341,54 @@ export function SettingsView({
         </div>
       </div>
 
-      {/* Demo Data Storage & Reset */}
+      {/* Data Storage & Optional Demo Reset */}
       <div className="bg-white rounded-xl border border-slate-200 p-5 space-y-3">
-        <h2 className="text-sm font-semibold text-slate-900">Demo Data Layer</h2>
+        <h2 className="text-sm font-semibold text-slate-900">
+          {isDemoData ? 'Demo Data Layer' : 'Clinic Data Storage'}
+        </h2>
         <p className="text-xs text-slate-600 leading-relaxed">{persistenceLabel}</p>
-        <div className="pt-2 flex flex-wrap items-center gap-3">
-          {!confirmReset ? (
-            <button
-              type="button"
-              onClick={() => setConfirmReset(true)}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-rose-200 text-rose-700 hover:bg-rose-50 text-xs font-medium"
-            >
-              <RotateCcw className="w-3.5 h-3.5" />
-              Reset Demo Data
-            </button>
-          ) : (
-            <div className="flex items-center gap-2">
-              <span className="text-xs text-rose-700 font-medium">
-                Restore initial 5 doctors, 20 patients, 30 appointments & 10 conversations?
-              </span>
+        {isDemoData ? (
+          <div className="pt-2 flex flex-wrap items-center gap-3">
+            {!confirmReset ? (
               <button
                 type="button"
-                disabled={resetting}
-                onClick={handleReset}
-                className="px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-medium disabled:opacity-60"
+                onClick={() => setConfirmReset(true)}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-rose-200 text-rose-700 hover:bg-rose-50 text-xs font-medium"
               >
-                {resetting ? 'Resetting...' : 'Yes, Reset'}
+                <RotateCcw className="w-3.5 h-3.5" />
+                Reset Demo Data
               </button>
-              <button
-                type="button"
-                onClick={() => setConfirmReset(false)}
-                className="px-3 py-1.5 rounded-lg border border-slate-200 text-xs text-slate-700"
-              >
-                Cancel
-              </button>
-            </div>
-          )}
-        </div>
+            ) : (
+              <div className="flex items-center gap-2">
+                <span className="text-xs text-rose-700 font-medium">
+                  Restore initial 5 doctors, 20 patients, 30 appointments & 10 conversations?
+                </span>
+                <button
+                  type="button"
+                  disabled={resetting}
+                  onClick={handleReset}
+                  className="px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-medium disabled:opacity-60"
+                >
+                  {resetting ? 'Resetting...' : 'Yes, Reset'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setConfirmReset(false)}
+                  className="px-3 py-1.5 rounded-lg border border-slate-200 text-xs text-slate-700"
+                >
+                  Cancel
+                </button>
+              </div>
+            )}
+          </div>
+        ) : (
+          <p className="text-xs text-emerald-700">
+            Demo reset is locked in production mode to protect live patient records.
+          </p>
+        )}
       </div>
     </form>
+    <StaffAccountsCard doctors={doctors} currentUserId={currentUserId} />
+    </div>
   );
 }

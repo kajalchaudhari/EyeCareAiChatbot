@@ -4,7 +4,14 @@
  */
 
 import { useCallback, useEffect, useState } from 'react';
-import { apiClient, setApiDemoRole, type BootstrapPayload } from './services/apiClient.ts';
+import {
+  apiClient,
+  hasAuthToken,
+  setAuthToken,
+  type BootstrapPayload,
+  type PublicBootstrapPayload,
+  type StaffUserSummary,
+} from './services/apiClient.ts';
 import type { UserRole } from './types.ts';
 import { AdminShell, ROLE_ALLOWED_PAGES, type AdminPageId } from './components/Layout/AdminShell.tsx';
 import { ToastProvider, useToast } from './components/Layout/ToastProvider.tsx';
@@ -18,16 +25,18 @@ import { WhatsAppInboxView } from './components/Admin/WhatsAppInboxView.tsx';
 import { ReportsView } from './components/Admin/ReportsView.tsx';
 import { SettingsView } from './components/Admin/SettingsView.tsx';
 import { PatientPortal } from './components/PatientPortal/PatientPortal.tsx';
+import { StaffLoginView } from './components/Auth/StaffLoginView.tsx';
 
 function EyeCareApp() {
   const { showToast } = useToast();
-  const [data, setData] = useState<BootstrapPayload | null>(null);
+  const [publicData, setPublicData] = useState<PublicBootstrapPayload | null>(null);
+  const [adminData, setAdminData] = useState<BootstrapPayload | null>(null);
+  const [currentUser, setCurrentUser] = useState<StaffUserSummary | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
 
-  // App mode: 'admin' console or 'portal' patient-facing site
-  const [mode, setMode] = useState<'admin' | 'portal'>('admin');
-  const [role, setRole] = useState<UserRole>('Admin');
+  // Public Patient Portal loads first (no patient PII exposed without staff sign-in)
+  const [mode, setMode] = useState<'portal' | 'login' | 'admin'>('portal');
   const [activePage, setActivePage] = useState<AdminPageId>('dashboard');
   const [activeDoctorId, setActiveDoctorId] = useState('DOC-101');
   const [scheduleDoctorId, setScheduleDoctorId] = useState<string | undefined>(undefined);
@@ -37,10 +46,53 @@ function EyeCareApp() {
   const [openAddPatient, setOpenAddPatient] = useState(false);
   const [openAddDoctor, setOpenAddDoctor] = useState(false);
 
-  const loadData = useCallback(async () => {
+  const loadPublic = useCallback(async () => {
+    try {
+      const [payload, authStatus] = await Promise.all([
+        apiClient.publicBootstrap(),
+        apiClient.authStatus().catch(() => null),
+      ]);
+      setPublicData(payload);
+      setLoadError('');
+      if (payload.doctors.length > 0) {
+        setActiveDoctorId((curr) =>
+          payload.doctors.some((d) => d.id === curr) ? curr : payload.doctors[0].id
+        );
+      }
+      if (authStatus?.currentUser) {
+        const user = authStatus.currentUser;
+        setCurrentUser(user);
+        if (user.doctorId) setActiveDoctorId(user.doctorId);
+        const allowed = ROLE_ALLOWED_PAGES[user.role];
+        setActivePage((curr) => (allowed.includes(curr) ? curr : allowed[0]));
+        try {
+          const adminPayload = await apiClient.bootstrap();
+          setAdminData(adminPayload);
+          setPublicData({
+            settings: adminPayload.settings,
+            doctors: adminPayload.doctors.filter((d) => d.active),
+          });
+        } catch {
+          setCurrentUser(null);
+          setAdminData(null);
+        }
+      }
+    } catch (err) {
+      setLoadError(err instanceof Error ? err.message : 'Unable to load EyeCare AI clinic portal.');
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  const loadAdminData = useCallback(async () => {
+    if (!hasAuthToken() && !currentUser) return;
     try {
       const payload = await apiClient.bootstrap();
-      setData(payload);
+      setAdminData(payload);
+      setPublicData({
+        settings: payload.settings,
+        doctors: payload.doctors.filter((d) => d.active),
+      });
       setLoadError('');
       if (payload.doctors.length > 0) {
         setActiveDoctorId((curr) =>
@@ -48,37 +100,60 @@ function EyeCareApp() {
         );
       }
     } catch (err) {
-      setLoadError(err instanceof Error ? err.message : 'Unable to load EyeCare AI backend data.');
-    } finally {
-      setLoading(false);
+      const msg = err instanceof Error ? err.message : 'Unable to load Admin Console data.';
+      if (
+        msg.toLowerCase().includes('session') ||
+        msg.toLowerCase().includes('authentication') ||
+        msg.toLowerCase().includes('password was updated')
+      ) {
+        setAuthToken(null);
+        setCurrentUser(null);
+        setAdminData(null);
+        setMode('login');
+      }
+      showToast(msg, 'error');
     }
-  }, []);
+  }, [currentUser, showToast]);
 
   useEffect(() => {
-    void loadData();
-  }, [loadData]);
+    void loadPublic();
+  }, [loadPublic]);
 
-  const handleRoleChange = (nextRole: UserRole) => {
-    setRole(nextRole);
-    setApiDemoRole(nextRole);
-    if (nextRole === 'Patient') {
-      setMode('portal');
-      showToast('Switched to Patient Portal (Demo View).', 'info');
-      return;
+  const handleAuthenticated = async (token: string, user: StaffUserSummary) => {
+    setAuthToken(token);
+    setCurrentUser(user);
+    if (user.doctorId) {
+      setActiveDoctorId(user.doctorId);
     }
+    const allowed = ROLE_ALLOWED_PAGES[user.role];
+    setActivePage(allowed[0]);
     setMode('admin');
-    const allowed = ROLE_ALLOWED_PAGES[nextRole];
-    if (!allowed.includes(activePage)) {
-      setActivePage(allowed[0]);
+    await loadAdminData();
+    showToast(`Signed in as ${user.fullName} (${user.role}).`);
+  };
+
+  const handleLogout = async () => {
+    try {
+      await apiClient.authLogout();
+    } catch {
+      // Ignore network errors during sign-out
     }
-    showToast(`Switched to ${nextRole} demo role.`, 'info');
+    setAuthToken(null);
+    setCurrentUser(null);
+    setAdminData(null);
+    setMode('portal');
+    showToast('Signed out of Admin Console.', 'info');
   };
 
   const handleResetDemo = async () => {
     try {
       const res = await apiClient.resetDemo();
-      setData(res.data);
-      showToast('Demo data reset to initial fictional records.');
+      setAdminData(res.data);
+      setPublicData({
+        settings: res.data.settings,
+        doctors: res.data.doctors.filter((d) => d.active),
+      });
+      showToast('Demo data reset (staff accounts preserved).');
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Reset failed.', 'error');
     }
@@ -95,7 +170,7 @@ function EyeCareApp() {
     );
   }
 
-  if (loadError || !data) {
+  if (loadError || !publicData) {
     return (
       <div className="min-h-screen bg-[#F8FAFC] flex items-center justify-center p-6">
         <div className="max-w-md w-full bg-white rounded-xl border border-slate-200 p-6 text-center space-y-3">
@@ -105,7 +180,7 @@ function EyeCareApp() {
             type="button"
             onClick={() => {
               setLoading(true);
-              void loadData();
+              void loadPublic();
             }}
             className="px-4 py-2 rounded-lg bg-[#2563EB] text-white text-xs font-medium"
           >
@@ -116,55 +191,63 @@ function EyeCareApp() {
     );
   }
 
-  if (mode === 'portal') {
+  if (mode === 'login') {
+    return (
+      <StaffLoginView
+        clinicName={publicData.settings.clinicName}
+        onAuthenticated={(token, user) => void handleAuthenticated(token, user)}
+        onBackToPortal={() => setMode('portal')}
+      />
+    );
+  }
+
+  if (mode === 'portal' || !currentUser || !adminData) {
     return (
       <PatientPortal
-        settings={data.settings}
-        doctors={data.doctors}
-        patients={data.patients}
-        appointments={data.appointments}
-        onRefresh={loadData}
+        settings={publicData.settings}
+        doctors={publicData.doctors}
+        patients={currentUser && adminData ? adminData.patients : []}
+        appointments={currentUser && adminData ? adminData.appointments : []}
+        onRefresh={currentUser ? loadAdminData : loadPublic}
         onOpenAdmin={() => {
-          if (role === 'Patient') {
-            setRole('Admin');
-            setApiDemoRole('Admin');
+          if (currentUser && (hasAuthToken() || adminData)) {
+            setMode('admin');
+          } else {
+            setMode('login');
           }
-          setMode('admin');
         }}
       />
     );
   }
 
+  const role: UserRole = currentUser.role;
   const allowedPages = ROLE_ALLOWED_PAGES[role];
   const currentPage = allowedPages.includes(activePage) ? activePage : allowedPages[0];
+  const effectiveDoctorId = currentUser.doctorId || activeDoctorId;
 
   return (
     <AdminShell
       activePage={currentPage}
       onNavigate={setActivePage}
       role={role}
-      onRoleChange={handleRoleChange}
-      activeDoctorId={activeDoctorId}
-      onActiveDoctorChange={setActiveDoctorId}
+      currentUser={currentUser}
+      activeDoctorId={effectiveDoctorId}
       onSwitchToPortal={() => setMode('portal')}
-      onLogout={() => {
-        setMode('portal');
-        showToast('Exited Admin Console to Patient Portal.', 'info');
-      }}
-      settings={data.settings}
-      doctors={data.doctors}
-      patients={data.patients}
-      appointments={data.appointments}
-      conversations={data.conversations}
+      onLogout={() => void handleLogout()}
+      settings={adminData.settings}
+      doctors={adminData.doctors}
+      patients={adminData.patients}
+      appointments={adminData.appointments}
+      conversations={adminData.conversations}
     >
       {currentPage === 'dashboard' && (
         <DashboardView
           role={role}
-          activeDoctorId={activeDoctorId}
-          doctors={data.doctors}
-          patients={data.patients}
-          appointments={data.appointments}
-          conversations={data.conversations}
+          activeDoctorId={effectiveDoctorId}
+          doctors={adminData.doctors}
+          patients={adminData.patients}
+          appointments={adminData.appointments}
+          conversations={adminData.conversations}
           onNavigate={setActivePage}
           onQuickBook={() => {
             setOpenCreateApt(true);
@@ -184,12 +267,12 @@ function EyeCareApp() {
       {currentPage === 'appointments' && (
         <AppointmentsView
           role={role}
-          activeDoctorId={activeDoctorId}
-          settings={data.settings}
-          doctors={data.doctors}
-          patients={data.patients}
-          appointments={data.appointments}
-          onRefresh={loadData}
+          activeDoctorId={effectiveDoctorId}
+          settings={adminData.settings}
+          doctors={adminData.doctors}
+          patients={adminData.patients}
+          appointments={adminData.appointments}
+          onRefresh={loadAdminData}
           openCreateOnMount={openCreateApt}
           onConsumeOpenCreate={() => setOpenCreateApt(false)}
         />
@@ -197,10 +280,10 @@ function EyeCareApp() {
 
       {currentPage === 'patients' && (
         <PatientsView
-          patients={data.patients}
-          appointments={data.appointments}
-          doctors={data.doctors}
-          onRefresh={loadData}
+          patients={adminData.patients}
+          appointments={adminData.appointments}
+          doctors={adminData.doctors}
+          onRefresh={loadAdminData}
           openAddOnMount={openAddPatient}
           onConsumeOpenAdd={() => setOpenAddPatient(false)}
         />
@@ -208,9 +291,9 @@ function EyeCareApp() {
 
       {currentPage === 'doctors' && (
         <DoctorsView
-          doctors={data.doctors}
+          doctors={adminData.doctors}
           canEdit={role === 'Admin'}
-          onRefresh={loadData}
+          onRefresh={loadAdminData}
           onOpenSchedule={(docId) => {
             setScheduleDoctorId(docId);
             setActivePage('schedules');
@@ -223,39 +306,42 @@ function EyeCareApp() {
       {currentPage === 'schedules' && (
         <SchedulesView
           role={role}
-          activeDoctorId={activeDoctorId}
+          activeDoctorId={effectiveDoctorId}
           initialDoctorId={scheduleDoctorId}
-          doctors={data.doctors}
-          settings={data.settings}
-          onRefresh={loadData}
+          doctors={adminData.doctors}
+          settings={adminData.settings}
+          onRefresh={loadAdminData}
         />
       )}
 
       {currentPage === 'chatbot' && (
-        <ChatbotView settings={data.settings} onRefreshData={loadData} />
+        <ChatbotView settings={adminData.settings} onRefreshData={loadAdminData} />
       )}
 
       {currentPage === 'whatsapp' && (
         <WhatsAppInboxView
-          conversations={data.conversations}
-          whatsappStatus={data.whatsappStatus}
-          onRefresh={loadData}
+          conversations={adminData.conversations}
+          whatsappStatus={adminData.whatsappStatus}
+          onRefresh={loadAdminData}
         />
       )}
 
       {currentPage === 'reports' && (
         <ReportsView
-          doctors={data.doctors}
-          patients={data.patients}
-          appointments={data.appointments}
+          doctors={adminData.doctors}
+          patients={adminData.patients}
+          appointments={adminData.appointments}
         />
       )}
 
       {currentPage === 'settings' && (
         <SettingsView
-          settings={data.settings}
-          persistenceLabel={data.persistenceLabel}
-          onRefresh={loadData}
+          settings={adminData.settings}
+          doctors={adminData.doctors}
+          currentUserId={currentUser.id}
+          isDemoData={adminData.isDemoData}
+          persistenceLabel={adminData.persistenceLabel}
+          onRefresh={loadAdminData}
           onResetDemo={handleResetDemo}
         />
       )}

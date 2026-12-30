@@ -579,3 +579,39 @@ export function createSeedDatabase(): AppDatabase {
     ],
   };
 }
+
+export function createEmptyProductionDatabase(): AppDatabase {
+  const settings = createDefaultSettings();
+  return {
+    isDemoData: true,
+    version: 1,
+    lastResetAt: new Date().toISOString(),
+    settings: {
+      ...settings,
+      email: 'contact@yourclinic.com',
+      phone: '',
+      emergencyContact: '',
+      address: '',
+      city: '',
+      holidays: [],
+      updatedAt: new Date().toISOString(),
+    },
+    doctors: [],
+    patients: [],
+    appointments: [],
+    conversations: [],
+    auditLogs: [
+      {
+        id: 'AUD-1',
+        timestamp: new Date().toISOString(),
+        actorRole: 'Admin',
+        action: 'CLINIC_INITIALIZED',
+        entityType: 'system',
+        entityId: 'CLINIC',
+        summary: 'Initialized clean production workspace (no demo records seeded).',
+      },
+    ],
+    staffUsers: [],
+  };
+}
+

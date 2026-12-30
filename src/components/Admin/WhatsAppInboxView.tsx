@@ -515,6 +515,13 @@ export function WhatsAppInboxView({
                 <p>Access token: {whatsappStatus.accessTokenConfigured ? 'Configured' : 'Missing'}</p>
                 <p>Phone number ID: {whatsappStatus.phoneNumberIdConfigured ? 'Configured' : 'Missing'}</p>
                 <p>Webhook verify token: {whatsappStatus.verifyTokenConfigured ? 'Configured' : 'Missing'}</p>
+                <p>Webhook signature secret: {whatsappStatus.appSecretConfigured ? 'Configured' : 'Not set'}</p>
+                {whatsappStatus.templatesConfigured && (
+                  <p>
+                    Utility templates:{' '}
+                    {Object.values(whatsappStatus.templatesConfigured).filter(Boolean).length}/4 configured
+                  </p>
+                )}
                 <p>Topics: {active.tags.join(' · ')}</p>
               </div>
             </>

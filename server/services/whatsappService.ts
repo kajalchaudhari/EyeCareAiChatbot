@@ -6,10 +6,22 @@ import type { WhatsAppIntegrationStatus } from '../types.ts';
  * Credentials are read exclusively from server-side environment variables.
  * Runs transparently in DEMO mode until real tokens are configured and verified.
  */
+export function getWhatsAppTemplateConfig() {
+  return {
+    languageCode: process.env.WHATSAPP_TEMPLATE_LANG?.trim() || 'en',
+    confirmed: process.env.WHATSAPP_TEMPLATE_CONFIRMED?.trim() || '',
+    rescheduled: process.env.WHATSAPP_TEMPLATE_RESCHEDULED?.trim() || '',
+    cancelled: process.env.WHATSAPP_TEMPLATE_CANCELLED?.trim() || '',
+    reminder: process.env.WHATSAPP_TEMPLATE_REMINDER?.trim() || '',
+  };
+}
+
 export function getWhatsAppStatus(): WhatsAppIntegrationStatus {
   const accessTokenConfigured = Boolean(process.env.WHATSAPP_ACCESS_TOKEN?.trim());
   const phoneNumberIdConfigured = Boolean(process.env.WHATSAPP_PHONE_NUMBER_ID?.trim());
   const verifyTokenConfigured = Boolean(process.env.WHATSAPP_VERIFY_TOKEN?.trim());
+  const appSecretConfigured = Boolean(process.env.WHATSAPP_APP_SECRET?.trim());
+  const templates = getWhatsAppTemplateConfig();
   const apiVersion = process.env.WHATSAPP_API_VERSION?.trim() || 'v25.0';
   const configured = accessTokenConfigured && phoneNumberIdConfigured;
 
@@ -20,6 +32,13 @@ export function getWhatsAppStatus(): WhatsAppIntegrationStatus {
     phoneNumberIdConfigured,
     accessTokenConfigured,
     verifyTokenConfigured,
+    appSecretConfigured,
+    templatesConfigured: {
+      confirmed: Boolean(templates.confirmed),
+      rescheduled: Boolean(templates.rescheduled),
+      cancelled: Boolean(templates.cancelled),
+      reminder: Boolean(templates.reminder),
+    },
     apiVersion,
     message: configured
       ? 'Credentials detected on server. Use "Test Live Connection" to verify with Meta Graph API.'
@@ -123,7 +142,8 @@ export async function sendWhatsAppTextMessage(toPhone: string, text: string): Pr
 export async function sendWhatsAppTemplateMessage(
   toPhone: string,
   templateName = 'hello_world',
-  languageCode = 'en_US'
+  languageCode = 'en_US',
+  bodyParameters?: string[]
 ): Promise<{
   mode: 'DEMO' | 'LIVE';
   delivered: boolean;
@@ -145,6 +165,22 @@ export async function sendWhatsAppTemplateMessage(
     phoneNumberId
   )}/messages`;
 
+  const templatePayload: Record<string, unknown> = {
+    name: templateName,
+    language: { code: languageCode },
+  };
+  if (bodyParameters && bodyParameters.length > 0) {
+    templatePayload.components = [
+      {
+        type: 'body',
+        parameters: bodyParameters.map((val) => ({
+          type: 'text',
+          text: String(val).slice(0, 120),
+        })),
+      },
+    ];
+  }
+
   const res = await fetch(url, {
     method: 'POST',
     headers: {
@@ -155,10 +191,7 @@ export async function sendWhatsAppTemplateMessage(
       messaging_product: 'whatsapp',
       to: toPhone.replace(/[^\d]/g, ''),
       type: 'template',
-      template: {
-        name: templateName,
-        language: { code: languageCode },
-      },
+      template: templatePayload,
     }),
   });
 
@@ -173,6 +206,78 @@ export async function sendWhatsAppTemplateMessage(
     delivered: true,
     providerMessageId: data.messages?.[0]?.id,
     note: `Template "${templateName}" sent via Meta WhatsApp Cloud API.`,
+  };
+}
+
+export type AppointmentNotificationKind = 'confirmed' | 'rescheduled' | 'cancelled' | 'reminder';
+
+/**
+ * Dispatches an appointment alert using an approved Meta Utility template when configured
+ * (required outside the 24-hour customer service window), falling back to free-form text
+ * when no template env var is set or template delivery fails inside a test window.
+ */
+export async function sendAppointmentWhatsAppNotification(params: {
+  kind: AppointmentNotificationKind;
+  toPhone: string;
+  patientName: string;
+  appointmentId: string;
+  doctorName: string;
+  date: string;
+  time: string;
+  clinicName: string;
+  fallbackText: string;
+}): Promise<{
+  mode: 'DEMO' | 'LIVE';
+  delivered: boolean;
+  usedTemplate: boolean;
+  providerMessageId?: string;
+  note: string;
+}> {
+  const status = getWhatsAppStatus();
+  if (status.mode !== 'LIVE') {
+    return {
+      mode: 'DEMO',
+      delivered: false,
+      usedTemplate: false,
+      note: 'Notification logged in DEMO WhatsApp Inbox.',
+    };
+  }
+
+  const templates = getWhatsAppTemplateConfig();
+  const templateName = templates[params.kind];
+  const bodyParams = [
+    params.patientName,
+    params.appointmentId,
+    params.doctorName,
+    params.date,
+    params.time,
+    params.clinicName,
+  ];
+
+  if (templateName) {
+    try {
+      const sent = await sendWhatsAppTemplateMessage(
+        params.toPhone,
+        templateName,
+        templates.languageCode,
+        bodyParams
+      );
+      return {
+        ...sent,
+        usedTemplate: true,
+      };
+    } catch (err) {
+      console.warn(
+        `[WhatsApp template] "${templateName}" failed, falling back to text:`,
+        err instanceof Error ? err.message : err
+      );
+    }
+  }
+
+  const textResult = await sendWhatsAppTextMessage(params.toPhone, params.fallbackText);
+  return {
+    ...textResult,
+    usedTemplate: false,
   };
 }
 

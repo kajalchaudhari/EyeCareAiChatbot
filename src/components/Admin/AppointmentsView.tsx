@@ -8,6 +8,7 @@ import {
   List,
   XCircle,
   RefreshCw,
+  BellRing,
 } from 'lucide-react';
 import type {
   Appointment,
@@ -320,17 +321,39 @@ export function AppointmentsView({
             {filtered.length} matching records · Double-booking prevented and cancelled slots auto-released
           </p>
         </div>
-        <button
-          type="button"
-          onClick={() => {
-            setFormError('');
-            setCreateOpen(true);
-          }}
-          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-medium transition-colors whitespace-nowrap self-start sm:self-auto"
-        >
-          <Plus className="w-3.5 h-3.5" />
-          New Appointment
-        </button>
+        <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
+          {(role === 'Admin' || role === 'Receptionist') && (
+            <button
+              type="button"
+              onClick={async () => {
+                try {
+                  const res = await apiClient.sendReminders();
+                  await onRefresh();
+                  showToast(
+                    `Reminders for ${res.targetDate}: ${res.sent} sent, ${res.skippedOptOut} skipped (no opt-in), ${res.skippedAlreadySent} already sent${res.failed ? `, ${res.failed} failed` : ''}.`
+                  );
+                } catch (err) {
+                  showToast(err instanceof Error ? err.message : 'Unable to send reminders.', 'error');
+                }
+              }}
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-medium transition-colors whitespace-nowrap"
+            >
+              <BellRing className="w-3.5 h-3.5 text-[#14B8A6]" />
+              Send Reminders
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => {
+              setFormError('');
+              setCreateOpen(true);
+            }}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-medium transition-colors whitespace-nowrap"
+          >
+            <Plus className="w-3.5 h-3.5" />
+            New Appointment
+          </button>
+        </div>
       </div>
 
       {/* Toolbar: View Switch + Filters */}

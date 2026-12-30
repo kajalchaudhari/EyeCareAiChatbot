@@ -12,11 +12,13 @@ import type {
   Doctor,
   DoctorSchedule,
   Patient,
+  StaffUser,
   UserRole,
   WhatsAppConversation,
 } from './types.ts';
-import { createSeedDatabase } from './seedData.ts';
+import { createEmptyProductionDatabase, createSeedDatabase } from './seedData.ts';
 import {
+  deleteStaffUserPg,
   initPostgresSchema,
   isPostgresConfigured,
   loadAppDatabaseFromPostgres,
@@ -25,6 +27,7 @@ import {
   persistDoctorPg,
   persistPatientPg,
   persistSettingsPg,
+  persistStaffUserPg,
   replaceAllDataInPostgres,
 } from './postgres.ts';
 
@@ -75,10 +78,15 @@ export function getStorageMode(): StorageMode {
   return storageMode;
 }
 
+export function isDemoMode(): boolean {
+  return process.env.SEED_DEMO_DATA?.trim().toLowerCase() !== 'false';
+}
+
 export function getPersistenceLabel(): string {
+  const modeLabel = isDemoMode() ? 'Demo mode (sample records enabled)' : 'Production mode (live clinic data)';
   return storageMode === 'postgres'
-    ? 'PostgreSQL database (DATABASE_URL) — persistent relational storage.'
-    : 'Demo server JSON store (server/data/store.json) — set DATABASE_URL to use PostgreSQL.';
+    ? `PostgreSQL database — ${modeLabel}.`
+    : `Local JSON store (server/data/store.json) — ${modeLabel}.`;
 }
 
 function getDataFile(dir = activeDataDir): string {
@@ -136,7 +144,7 @@ function loadJsonDb(): AppDatabase {
     }
   }
 
-  memoryDb = createSeedDatabase();
+  memoryDb = isDemoMode() ? createSeedDatabase() : createEmptyProductionDatabase();
   persist(memoryDb);
   return memoryDb;
 }
@@ -155,13 +163,13 @@ export async function initDb(): Promise<void> {
       if (loaded) {
         memoryDb = loaded;
       } else {
-        const seeded = createSeedDatabase();
-        await replaceAllDataInPostgres(seeded);
-        memoryDb = seeded;
+        const initial = isDemoMode() ? createSeedDatabase() : createEmptyProductionDatabase();
+        await replaceAllDataInPostgres(initial);
+        memoryDb = initial;
       }
       storageMode = 'postgres';
       console.log(
-        `[DB] PostgreSQL connected (${memoryDb.doctors.length} doctors, ${memoryDb.patients.length} patients, ${memoryDb.appointments.length} appointments).`
+        `[DB] PostgreSQL connected (${isDemoMode() ? 'demo' : 'production'} mode: ${memoryDb.doctors.length} doctors, ${memoryDb.patients.length} patients, ${memoryDb.appointments.length} appointments).`
       );
       return;
     }
@@ -192,7 +200,9 @@ export function saveDb(db: AppDatabase): void {
 }
 
 export function resetDemoData(actorRole: UserRole = 'Admin'): AppDatabase {
+  const existingStaff = memoryDb?.staffUsers ?? [];
   const fresh = createSeedDatabase();
+  fresh.staffUsers = existingStaff;
   fresh.auditLogs.push({
     id: `AUD-${crypto.randomBytes(3).toString('hex').toUpperCase()}`,
     timestamp: new Date().toISOString(),
@@ -200,7 +210,7 @@ export function resetDemoData(actorRole: UserRole = 'Admin'): AppDatabase {
     action: 'RESET_DEMO_DATA',
     entityType: 'system',
     entityId: 'DEMO',
-    summary: 'Demo dataset reset to initial fictional records.',
+    summary: 'Demo dataset reset to initial fictional records (staff accounts preserved).',
   });
   saveDb(fresh);
   enqueuePgWrite('resetDemoData', () => replaceAllDataInPostgres(fresh));
@@ -846,3 +856,101 @@ export function findOrCreateWhatsAppPatient(phone: string, contactName?: string)
   );
 }
 
+export function listStaffUsers(): StaffUser[] {
+  const db = getDb();
+  if (!Array.isArray(db.staffUsers)) db.staffUsers = [];
+  return db.staffUsers;
+}
+
+export function findStaffUserById(id: string): StaffUser | undefined {
+  return listStaffUsers().find((u) => u.id === id);
+}
+
+export function findStaffUserByEmail(email: string): StaffUser | undefined {
+  const normalized = email.trim().toLowerCase();
+  return listStaffUsers().find((u) => u.email.toLowerCase() === normalized);
+}
+
+export function hasAdminStaffUser(): boolean {
+  return listStaffUsers().some((u) => u.role === 'Admin' && u.active);
+}
+
+export function createStaffUser(
+  payload: {
+    email: string;
+    fullName: string;
+    role: Extract<UserRole, 'Admin' | 'Receptionist' | 'Doctor'>;
+    passwordHash: string;
+    doctorId?: string;
+  },
+  actorRole: UserRole = 'Admin'
+): { user?: StaffUser; error?: string } {
+  const db = getDb();
+  if (!Array.isArray(db.staffUsers)) db.staffUsers = [];
+  const normalizedEmail = payload.email.trim().toLowerCase();
+  if (db.staffUsers.some((u) => u.email.toLowerCase() === normalizedEmail)) {
+    return { error: 'An account with this email already exists.' };
+  }
+  const user: StaffUser = {
+    id: `USR-${crypto.randomBytes(4).toString('hex').toUpperCase()}`,
+    email: normalizedEmail,
+    fullName: payload.fullName.trim(),
+    role: payload.role,
+    passwordHash: payload.passwordHash,
+    doctorId: payload.role === 'Doctor' ? payload.doctorId : undefined,
+    active: true,
+    createdAt: new Date().toISOString(),
+  };
+  db.staffUsers.push(user);
+  const audit = logAudit(
+    db,
+    actorRole,
+    'CREATE_STAFF_USER',
+    'system',
+    user.id,
+    `Created ${user.role} account for ${user.fullName} (${user.email}).`
+  );
+  saveDb(db);
+  enqueuePgWrite('createStaffUser', () => persistStaffUserPg(user, audit));
+  return { user };
+}
+
+export function deleteStaffUser(id: string, actorRole: UserRole = 'Admin'): boolean {
+  const db = getDb();
+  if (!Array.isArray(db.staffUsers)) return false;
+  const idx = db.staffUsers.findIndex((u) => u.id === id);
+  if (idx === -1) return false;
+  const [removed] = db.staffUsers.splice(idx, 1);
+  const audit = logAudit(
+    db,
+    actorRole,
+    'DELETE_STAFF_USER',
+    'system',
+    id,
+    `Removed ${removed.role} account (${removed.email}).`
+  );
+  saveDb(db);
+  enqueuePgWrite('deleteStaffUser', () => deleteStaffUserPg(id, audit));
+  return true;
+}
+
+export function updateStaffUserPassword(
+  id: string,
+  newPasswordHash: string,
+  actorRole: UserRole,
+  action: 'CHANGE_OWN_PASSWORD' | 'RESET_STAFF_PASSWORD'
+): StaffUser | null {
+  const db = getDb();
+  if (!Array.isArray(db.staffUsers)) return null;
+  const user = db.staffUsers.find((u) => u.id === id);
+  if (!user) return null;
+  user.passwordHash = newPasswordHash;
+  const detail =
+    action === 'CHANGE_OWN_PASSWORD'
+      ? `Updated own password for ${user.role} account (${user.email}).`
+      : `Reset password for ${user.role} account (${user.email}).`;
+  const audit = logAudit(db, actorRole, action, 'system', user.id, detail);
+  saveDb(db);
+  enqueuePgWrite(action, () => persistStaffUserPg(user, audit));
+  return user;
+}

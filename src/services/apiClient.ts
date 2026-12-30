@@ -28,20 +28,51 @@ export interface BootstrapPayload {
   whatsappStatus: WhatsAppIntegrationStatus;
 }
 
-let activeDemoRole: UserRole = 'Admin';
+export interface PublicBootstrapPayload {
+  settings: ClinicSettings;
+  doctors: Doctor[];
+}
 
-export function setApiDemoRole(role: UserRole) {
-  activeDemoRole = role;
+export interface StaffUserSummary {
+  id: string;
+  email: string;
+  fullName: string;
+  role: Extract<UserRole, 'Admin' | 'Receptionist' | 'Doctor'>;
+  doctorId?: string;
+  active?: boolean;
+  createdAt?: string;
+}
+
+export interface AuthStatusPayload {
+  setupRequired: boolean;
+  envAdminConfigured: boolean;
+  currentUser?: StaffUserSummary | null;
+}
+
+// Held strictly in JS memory (never written to localStorage/sessionStorage).
+let authToken: string | null = null;
+
+export function setAuthToken(token: string | null) {
+  authToken = token;
+}
+
+export function hasAuthToken(): boolean {
+  return Boolean(authToken);
 }
 
 async function request<T>(url: string, options: RequestInit = {}): Promise<T> {
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    'X-Requested-With': 'EyeCareAI',
+    ...((options.headers as Record<string, string>) || {}),
+  };
+  if (authToken) {
+    headers['Authorization'] = `Bearer ${authToken}`;
+  }
   const res = await fetch(url, {
+    credentials: 'same-origin',
     ...options,
-    headers: {
-      'Content-Type': 'application/json',
-      'x-demo-role': activeDemoRole,
-      ...(options.headers || {}),
-    },
+    headers,
   });
   const text = await res.text();
   let data: Record<string, unknown> = {};
@@ -77,6 +108,60 @@ async function request<T>(url: string, options: RequestInit = {}): Promise<T> {
 }
 
 export const apiClient = {
+  publicBootstrap: () => request<PublicBootstrapPayload>('/api/public/bootstrap'),
+
+  authStatus: () => request<AuthStatusPayload>('/api/auth/status'),
+
+  authSetup: (payload: { fullName: string; email: string; password: string }) =>
+    request<{ token: string; user: StaffUserSummary }>('/api/auth/setup', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  authLogin: (payload: { email: string; password: string }) =>
+    request<{ token: string; user: StaffUserSummary }>('/api/auth/login', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  authLogout: () => request<{ ok: boolean }>('/api/auth/logout', { method: 'POST' }),
+
+  authMe: () => request<{ user: StaffUserSummary }>('/api/auth/me'),
+
+  changePassword: (payload: { currentPassword: string; newPassword: string }) =>
+    request<{ ok: boolean; token: string; user: StaffUserSummary }>('/api/auth/change-password', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  listStaffUsers: () => request<{ users: StaffUserSummary[] }>('/api/auth/users'),
+
+  createStaffUser: (payload: {
+    fullName: string;
+    email: string;
+    password: string;
+    role: Extract<UserRole, 'Admin' | 'Receptionist' | 'Doctor'>;
+    doctorId?: string;
+  }) =>
+    request<{ user: StaffUserSummary }>('/api/auth/users', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  resetStaffPassword: (id: string, newPassword: string) =>
+    request<{ ok: boolean; token?: string; user?: StaffUserSummary }>(
+      `/api/auth/users/${encodeURIComponent(id)}/password`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify({ newPassword }),
+      }
+    ),
+
+  deleteStaffUser: (id: string) =>
+    request<{ ok: boolean }>(`/api/auth/users/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    }),
+
   bootstrap: () => request<BootstrapPayload>('/api/bootstrap'),
 
   resetDemo: () =>
@@ -239,5 +324,20 @@ export const apiClient = {
     }>('/api/whatsapp/send-test', {
       method: 'POST',
       body: JSON.stringify(payload),
+    }),
+
+  sendReminders: (targetDate?: string) =>
+    request<{
+      ok: boolean;
+      mode: 'DEMO' | 'LIVE';
+      targetDate: string;
+      totalConfirmed: number;
+      sent: number;
+      skippedAlreadySent: number;
+      skippedOptOut: number;
+      failed: number;
+    }>('/api/reminders/send', {
+      method: 'POST',
+      body: JSON.stringify(targetDate ? { targetDate } : {}),
     }),
 };

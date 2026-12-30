@@ -1,3 +1,4 @@
+import crypto from 'crypto';
 import { Router } from 'express';
 import { z } from 'zod';
 import {
@@ -7,10 +8,17 @@ import {
   createDoctor,
   createEnquiryConversation,
   createPatient,
+  createStaffUser,
+  deleteStaffUser,
   findOrCreateWhatsAppPatient,
+  findStaffUserByEmail,
+  findStaffUserById,
   flushDb,
   getDb,
   getPersistenceLabel,
+  hasAdminStaffUser,
+  isDemoMode,
+  listStaffUsers,
   resetDemoData,
   setConversationPendingDraft,
   updateAppointment,
@@ -19,29 +27,41 @@ import {
   updateDoctorSchedule,
   updatePatient,
   updateSettings,
+  updateStaffUserPassword,
   upsertWhatsAppIncomingMessage,
   upsertWhatsAppOutboundMessage,
 } from '../db.ts';
+import {
+  checkLoginRateLimit,
+  clearFailedLogins,
+  clearSessionCookie,
+  createRequireAuth,
+  getEnvAdminConfig,
+  hashPassword,
+  recordFailedLogin,
+  requireRoles,
+  resolveAuthenticatedStaff,
+  sanitizeStaffUser,
+  setSessionCookie,
+  signSessionToken,
+  verifyEnvAdminCredentials,
+  verifyPassword,
+  type AuthRequest,
+} from '../auth.ts';
 import { runClinicChat } from '../services/geminiService.ts';
 import {
   checkWhatsAppLiveConnection,
   getWhatsAppStatus,
+  sendAppointmentWhatsAppNotification,
   sendWhatsAppInteractiveButtons,
   sendWhatsAppTemplateMessage,
   sendWhatsAppTextMessage,
   verifyMetaPayloadSignature,
   verifyWebhookSignature,
 } from '../services/whatsappService.ts';
-import type { UserRole } from '../types.ts';
 
 const router = Router();
-
-const ROLE_VALUES: readonly UserRole[] = ['Admin', 'Receptionist', 'Doctor', 'Patient'];
-
-function parseRole(headerValue: unknown): UserRole {
-  const val = typeof headerValue === 'string' ? headerValue : '';
-  return (ROLE_VALUES as readonly string[]).includes(val) ? (val as UserRole) : 'Admin';
-}
+const requireAuth = createRequireAuth(findStaffUserById);
 
 async function commitDb(res: import('express').Response): Promise<boolean> {
   try {
@@ -130,11 +150,248 @@ const publicBookingSchema = z.object({
   bookingSource: z.enum(['Website', 'WhatsApp', 'Receptionist']).optional(),
 });
 
-// Bootstrap entire demo state for fast synchronized UI
-router.get('/bootstrap', (_req, res) => {
+// ---------------- Authentication & Staff RBAC ----------------
+router.get('/auth/status', (req, res) => {
+  const envAdmin = getEnvAdminConfig();
+  const hasDbAdmin = hasAdminStaffUser();
+  const resolved = resolveAuthenticatedStaff(req, findStaffUserById);
+  res.json({
+    setupRequired: !envAdmin.configured && !hasDbAdmin,
+    envAdminConfigured: envAdmin.configured,
+    currentUser: resolved.user || null,
+  });
+});
+
+// One-time first-run Admin account setup (locks automatically once an Admin exists or ADMIN_PASSWORD is set)
+router.post('/auth/setup', async (req, res) => {
+  const envAdmin = getEnvAdminConfig();
+  if (envAdmin.configured || hasAdminStaffUser()) {
+    res.status(403).json({ error: 'Admin account is already configured. Please sign in.' });
+    return;
+  }
+
+  const schema = z.object({
+    fullName: z.string().trim().min(2, 'Full name is required').max(120),
+    email: z.string().trim().email('Valid email is required').max(160),
+    password: z.string().min(8, 'Password must be at least 8 characters').max(128),
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid setup details.' });
+    return;
+  }
+
+  const result = createStaffUser(
+    {
+      fullName: parsed.data.fullName,
+      email: parsed.data.email,
+      role: 'Admin',
+      passwordHash: hashPassword(parsed.data.password),
+    },
+    'Admin'
+  );
+  if (result.error || !result.user) {
+    res.status(409).json({ error: result.error || 'Could not create admin account.' });
+    return;
+  }
+  if (!(await commitDb(res))) return;
+
+  const user = sanitizeStaffUser(result.user);
+  const token = signSessionToken(user, result.user.passwordHash);
+  setSessionCookie(res, token);
+  res.status(201).json({ token, user });
+});
+
+router.post('/auth/login', (req, res) => {
+  const ip = req.ip || 'unknown';
+  const rate = checkLoginRateLimit(ip);
+  if (!rate.allowed) {
+    res.status(429).json({
+      error: `Too many failed sign-in attempts. Please wait ${rate.retryAfterSec} seconds and try again.`,
+    });
+    return;
+  }
+
+  const schema = z.object({
+    email: z.string().trim().email('Enter a valid email address.'),
+    password: z.string().min(1, 'Enter your password.'),
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid credentials.' });
+    return;
+  }
+
+  // Env-configured Admin always takes precedence when ADMIN_PASSWORD is set
+  const envUser = verifyEnvAdminCredentials(parsed.data.email, parsed.data.password);
+  if (envUser) {
+    clearFailedLogins(ip);
+    const token = signSessionToken(envUser);
+    setSessionCookie(res, token);
+    res.json({ token, user: envUser });
+    return;
+  }
+
+  const existing = findStaffUserByEmail(parsed.data.email);
+  if (!existing || !existing.active || !verifyPassword(parsed.data.password, existing.passwordHash)) {
+    recordFailedLogin(ip);
+    res.status(401).json({ error: 'Invalid email or password.' });
+    return;
+  }
+
+  clearFailedLogins(ip);
+  const user = sanitizeStaffUser(existing);
+  const token = signSessionToken(user, existing.passwordHash);
+  setSessionCookie(res, token);
+  res.json({ token, user });
+});
+
+router.post('/auth/logout', (_req, res) => {
+  clearSessionCookie(res);
+  res.json({ ok: true });
+});
+
+router.get('/auth/me', requireAuth, (req: AuthRequest, res) => {
+  res.json({ user: req.staffUser });
+});
+
+router.post('/auth/change-password', requireAuth, async (req: AuthRequest, res) => {
+  if (req.staffUser!.id === 'USR-ENV-ADMIN') {
+    res.status(400).json({
+      error: 'This Admin password is managed by the server ADMIN_PASSWORD environment variable. Update it in your hosting dashboard.',
+    });
+    return;
+  }
+
+  const schema = z.object({
+    currentPassword: z.string().min(1, 'Enter your current password.'),
+    newPassword: z.string().min(8, 'New password must be at least 8 characters.').max(128),
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid password details.' });
+    return;
+  }
+
+  const existing = findStaffUserById(req.staffUser!.id);
+  if (!existing || !existing.active) {
+    res.status(404).json({ error: 'Account not found.' });
+    return;
+  }
+  if (!verifyPassword(parsed.data.currentPassword, existing.passwordHash)) {
+    res.status(401).json({ error: 'Current password is incorrect.' });
+    return;
+  }
+
+  const newHash = hashPassword(parsed.data.newPassword);
+  const updated = updateStaffUserPassword(existing.id, newHash, req.staffUser!.role, 'CHANGE_OWN_PASSWORD');
+  if (!updated) {
+    res.status(404).json({ error: 'Account not found.' });
+    return;
+  }
+  if (!(await commitDb(res))) return;
+
+  const user = sanitizeStaffUser(updated);
+  const token = signSessionToken(user, updated.passwordHash);
+  setSessionCookie(res, token);
+  res.json({ ok: true, token, user });
+});
+
+router.get('/auth/users', requireAuth, requireRoles('Admin'), (_req, res) => {
+  res.json({ users: listStaffUsers().map(sanitizeStaffUser) });
+});
+
+router.post('/auth/users', requireAuth, requireRoles('Admin'), async (req: AuthRequest, res) => {
+  const schema = z.object({
+    fullName: z.string().trim().min(2, 'Full name is required').max(120),
+    email: z.string().trim().email('Valid email is required').max(160),
+    password: z.string().min(8, 'Password must be at least 8 characters').max(128),
+    role: z.enum(['Admin', 'Receptionist', 'Doctor']),
+    doctorId: z.string().optional(),
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid staff user details.' });
+    return;
+  }
+  const result = createStaffUser(
+    {
+      fullName: parsed.data.fullName,
+      email: parsed.data.email,
+      role: parsed.data.role,
+      doctorId: parsed.data.doctorId,
+      passwordHash: hashPassword(parsed.data.password),
+    },
+    req.staffUser!.role
+  );
+  if (result.error || !result.user) {
+    res.status(409).json({ error: result.error || 'Could not create staff account.' });
+    return;
+  }
+  if (!(await commitDb(res))) return;
+  res.status(201).json({ user: sanitizeStaffUser(result.user) });
+});
+
+router.patch('/auth/users/:id/password', requireAuth, requireRoles('Admin'), async (req: AuthRequest, res) => {
+  const schema = z.object({
+    newPassword: z.string().min(8, 'Password must be at least 8 characters.').max(128),
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid password.' });
+    return;
+  }
+
+  const updated = updateStaffUserPassword(
+    req.params.id,
+    hashPassword(parsed.data.newPassword),
+    req.staffUser!.role,
+    'RESET_STAFF_PASSWORD'
+  );
+  if (!updated) {
+    res.status(404).json({ error: 'Staff account not found.' });
+    return;
+  }
+  if (!(await commitDb(res))) return;
+
+  if (updated.id === req.staffUser!.id) {
+    const user = sanitizeStaffUser(updated);
+    const token = signSessionToken(user, updated.passwordHash);
+    setSessionCookie(res, token);
+    res.json({ ok: true, token, user });
+    return;
+  }
+  res.json({ ok: true });
+});
+
+router.delete('/auth/users/:id', requireAuth, requireRoles('Admin'), async (req: AuthRequest, res) => {
+  if (req.params.id === req.staffUser!.id) {
+    res.status(400).json({ error: 'You cannot delete your own active account.' });
+    return;
+  }
+  const ok = deleteStaffUser(req.params.id, req.staffUser!.role);
+  if (!ok) {
+    res.status(404).json({ error: 'Staff account not found.' });
+    return;
+  }
+  if (!(await commitDb(res))) return;
+  res.json({ ok: true });
+});
+
+// Public Patient Portal bootstrap (strictly non-PII clinic & active doctor metadata)
+router.get('/public/bootstrap', (_req, res) => {
   const db = getDb();
   res.json({
-    isDemoData: true,
+    settings: db.settings,
+    doctors: db.doctors.filter((d) => d.active),
+  });
+});
+
+// Protected staff bootstrap
+router.get('/bootstrap', requireAuth, (_req, res) => {
+  const db = getDb();
+  res.json({
+    isDemoData: isDemoMode(),
     persistenceLabel: getPersistenceLabel(),
     lastResetAt: db.lastResetAt,
     settings: db.settings,
@@ -147,16 +404,22 @@ router.get('/bootstrap', (_req, res) => {
   });
 });
 
-// Reset demo data
-router.post('/demo/reset', async (req, res) => {
-  const role = parseRole(req.header('x-demo-role'));
-  const db = resetDemoData(role);
+// Reset demo data (Admin only; disabled in production mode so live records cannot be wiped)
+router.post('/demo/reset', requireAuth, requireRoles('Admin'), async (req: AuthRequest, res) => {
+  if (!isDemoMode()) {
+    res.status(403).json({
+      error: 'Demo reset is disabled in production mode (SEED_DEMO_DATA=false) to protect live clinic records.',
+    });
+    return;
+  }
+  const db = resetDemoData(req.staffUser!.role);
   if (!(await commitDb(res))) return;
   res.json({
     ok: true,
     message: 'Demo dataset reset to initial fictional records.',
     data: {
       isDemoData: true,
+      persistenceLabel: getPersistenceLabel(),
       lastResetAt: db.lastResetAt,
       settings: db.settings,
       doctors: db.doctors,
@@ -169,8 +432,8 @@ router.post('/demo/reset', async (req, res) => {
   });
 });
 
-// Patients CRUD
-router.get('/patients', (req, res) => {
+// Patients CRUD (authenticated staff)
+router.get('/patients', requireAuth, (req, res) => {
   const db = getDb();
   const q = String(req.query.q || '').trim().toLowerCase();
   const items = q
@@ -185,26 +448,24 @@ router.get('/patients', (req, res) => {
   res.json({ patients: items });
 });
 
-router.post('/patients', async (req, res) => {
+router.post('/patients', requireAuth, requireRoles('Admin', 'Receptionist'), async (req: AuthRequest, res) => {
   const parsed = patientSchema.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid patient details.' });
     return;
   }
-  const role = parseRole(req.header('x-demo-role'));
-  const patient = createPatient(parsed.data, role);
+  const patient = createPatient(parsed.data, req.staffUser!.role);
   if (!(await commitDb(res))) return;
   res.status(201).json({ patient });
 });
 
-router.put('/patients/:id', async (req, res) => {
+router.put('/patients/:id', requireAuth, requireRoles('Admin', 'Receptionist', 'Doctor'), async (req: AuthRequest, res) => {
   const parsed = patientSchema.partial().safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid update payload.' });
     return;
   }
-  const role = parseRole(req.header('x-demo-role'));
-  const patient = updatePatient(req.params.id, parsed.data, role);
+  const patient = updatePatient(req.params.id, parsed.data, req.staffUser!.role);
   if (!patient) {
     res.status(404).json({ error: 'Patient not found.' });
     return;
@@ -218,26 +479,24 @@ router.get('/doctors', (_req, res) => {
   res.json({ doctors: getDb().doctors });
 });
 
-router.post('/doctors', async (req, res) => {
+router.post('/doctors', requireAuth, requireRoles('Admin'), async (req: AuthRequest, res) => {
   const parsed = doctorSchema.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid doctor details.' });
     return;
   }
-  const role = parseRole(req.header('x-demo-role'));
-  const doctor = createDoctor(parsed.data, role);
+  const doctor = createDoctor(parsed.data, req.staffUser!.role);
   if (!(await commitDb(res))) return;
   res.status(201).json({ doctor });
 });
 
-router.put('/doctors/:id', async (req, res) => {
+router.put('/doctors/:id', requireAuth, requireRoles('Admin'), async (req: AuthRequest, res) => {
   const parsed = doctorSchema.partial().safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid doctor update.' });
     return;
   }
-  const role = parseRole(req.header('x-demo-role'));
-  const doctor = updateDoctor(req.params.id, parsed.data, role);
+  const doctor = updateDoctor(req.params.id, parsed.data, req.staffUser!.role);
   if (!doctor) {
     res.status(404).json({ error: 'Doctor not found.' });
     return;
@@ -246,14 +505,18 @@ router.put('/doctors/:id', async (req, res) => {
   res.json({ doctor });
 });
 
-router.put('/doctors/:id/schedule', async (req, res) => {
+router.put('/doctors/:id/schedule', requireAuth, async (req: AuthRequest, res) => {
+  const staff = req.staffUser!;
+  if (staff.role === 'Doctor' && staff.doctorId && staff.doctorId !== req.params.id) {
+    res.status(403).json({ error: 'Doctors may only update their own schedule.' });
+    return;
+  }
   const parsed = scheduleSchema.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid schedule configuration.' });
     return;
   }
-  const role = parseRole(req.header('x-demo-role'));
-  const doctor = updateDoctorSchedule(req.params.id, parsed.data, role);
+  const doctor = updateDoctorSchedule(req.params.id, parsed.data, staff.role);
   if (!doctor) {
     res.status(404).json({ error: 'Doctor not found.' });
     return;
@@ -275,19 +538,18 @@ router.get('/slots', (req, res) => {
   res.json(result);
 });
 
-// Appointments CRUD
-router.get('/appointments', (_req, res) => {
+// Appointments CRUD (authenticated staff)
+router.get('/appointments', requireAuth, (_req, res) => {
   res.json({ appointments: getDb().appointments });
 });
 
-router.post('/appointments', async (req, res) => {
+router.post('/appointments', requireAuth, requireRoles('Admin', 'Receptionist', 'Doctor'), async (req: AuthRequest, res) => {
   const parsed = appointmentCreateSchema.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid appointment fields.' });
     return;
   }
-  const role = parseRole(req.header('x-demo-role'));
-  const result = createAppointment(parsed.data, role);
+  const result = createAppointment(parsed.data, req.staffUser!.role);
   if (result.error || !result.appointment) {
     res.status(409).json({ error: result.error || 'Could not create appointment.' });
     return;
@@ -347,13 +609,51 @@ router.post('/portal/book', async (req, res) => {
   }
 
   if (!(await commitDb(res))) return;
+
+  // Send WhatsApp confirmation only when patient explicitly opted in during booking
+  const optedIn = Boolean(data.notes && data.notes.includes('[WhatsApp updates opted in]'));
+  if (optedIn && patient.phone) {
+    const doctor = db.doctors.find((d) => d.id === data.doctorId);
+    const doctorName = doctor?.fullName || 'our doctor';
+    const settings = db.settings;
+    const message = `Hello ${patient.fullName}, your appointment at ${settings.clinicName} is confirmed.\n\n- ID: ${result.appointment.id}\n- Doctor: ${doctorName}\n- Service: ${result.appointment.consultationType}\n- Date: ${result.appointment.date}\n- Time: ${result.appointment.time}\n- Clinic: ${settings.address}, ${settings.city}\n\nReply STOP to unsubscribe from WhatsApp updates.`;
+    try {
+      const dispatch = await sendAppointmentWhatsAppNotification({
+        kind: 'confirmed',
+        toPhone: patient.phone,
+        patientName: patient.fullName,
+        appointmentId: result.appointment.id,
+        doctorName,
+        date: result.appointment.date,
+        time: result.appointment.time,
+        clinicName: settings.clinicName,
+        fallbackText: message,
+      });
+      if (dispatch.mode === 'LIVE') {
+        upsertWhatsAppOutboundMessage({
+          phone: patient.phone,
+          contactName: patient.fullName,
+          text: message,
+          role: 'Patient',
+          senderName: 'EyeCare AI (Confirmation)',
+        });
+        await flushDb();
+      }
+    } catch (notifyErr) {
+      console.warn(
+        '[WhatsApp confirm] Opt-in alert failed:',
+        notifyErr instanceof Error ? notifyErr.message : notifyErr
+      );
+    }
+  }
+
   res.status(201).json({
     appointment: result.appointment,
     patient,
   });
 });
 
-router.patch('/appointments/:id', async (req, res) => {
+router.patch('/appointments/:id', requireAuth, requireRoles('Admin', 'Receptionist', 'Doctor'), async (req: AuthRequest, res) => {
   const updateSchema = z.object({
     doctorId: z.string().min(1).optional(),
     consultationType: z.string().trim().min(2).max(120).optional(),
@@ -370,7 +670,7 @@ router.patch('/appointments/:id', async (req, res) => {
 
   const dbBefore = getDb();
   const previous = dbBefore.appointments.find((a) => a.id === req.params.id);
-  const role = parseRole(req.header('x-demo-role'));
+  const role = req.staffUser!.role;
   const result = updateAppointment(req.params.id, parsed.data, role);
   if (result.error || !result.appointment) {
     res.status(result.error === 'Appointment not found.' ? 404 : 409).json({
@@ -407,21 +707,35 @@ router.patch('/appointments/:id', async (req, res) => {
       const waStatus = getWhatsAppStatus();
       if (waStatus.mode === 'LIVE') {
         try {
-          const dispatch = await sendWhatsAppTextMessage(patient.phone, message);
+          const dispatch = await sendAppointmentWhatsAppNotification({
+            kind: rescheduled ? 'rescheduled' : 'cancelled',
+            toPhone: patient.phone,
+            patientName: patient.fullName,
+            appointmentId: updated.id,
+            doctorName,
+            date: updated.date,
+            time: updated.time,
+            clinicName: settings.clinicName,
+            fallbackText: message,
+          });
           upsertWhatsAppOutboundMessage({
             phone: patient.phone,
             contactName: patient.fullName,
             text: message,
             role,
-            senderName: 'EyeCare AI (Notification)',
+            senderName: dispatch.usedTemplate
+              ? 'EyeCare AI (Template Alert)'
+              : 'EyeCare AI (Notification)',
           });
           whatsappNotification = {
             attempted: true,
             delivered: dispatch.delivered,
-            note: 'Patient notified on WhatsApp.',
+            note: dispatch.usedTemplate
+              ? 'Patient notified via approved WhatsApp Utility template.'
+              : 'Patient notified on WhatsApp.',
           };
           console.log(
-            `[WhatsApp notify] ${rescheduled ? 'Reschedule' : 'Cancel'} alert sent for ${updated.id} to ${patient.phone}`
+            `[WhatsApp notify] ${rescheduled ? 'Reschedule' : 'Cancel'} alert sent for ${updated.id} to ${patient.phone} (template=${dispatch.usedTemplate})`
           );
         } catch (notifyErr) {
           const errMsg = notifyErr instanceof Error ? notifyErr.message : 'WhatsApp delivery failed.';
@@ -429,7 +743,7 @@ router.patch('/appointments/:id', async (req, res) => {
           whatsappNotification = {
             attempted: true,
             delivered: false,
-            note: 'Updated, but WhatsApp alert could not be delivered (patient may be outside the 24h chat window or not a verified test recipient).',
+            note: 'Updated, but WhatsApp alert could not be delivered (patient may be outside the 24h window — configure Utility template env vars for guaranteed delivery).',
           };
         }
       } else {
@@ -453,8 +767,8 @@ router.patch('/appointments/:id', async (req, res) => {
   res.json({ appointment: updated, whatsappNotification });
 });
 
-// Settings
-router.put('/settings', async (req, res) => {
+// Settings (Admin only)
+router.put('/settings', requireAuth, requireRoles('Admin'), async (req: AuthRequest, res) => {
   const settingsSchema = z.object({
     clinicName: z.string().trim().min(2).max(120).optional(),
     logoText: z.string().trim().min(2).max(40).optional(),
@@ -499,8 +813,7 @@ router.put('/settings', async (req, res) => {
     res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid clinic settings.' });
     return;
   }
-  const role = parseRole(req.header('x-demo-role'));
-  const settings = updateSettings(parsed.data, role);
+  const settings = updateSettings(parsed.data, req.staffUser!.role);
   if (!(await commitDb(res))) return;
   res.json({ settings });
 });
@@ -523,12 +836,12 @@ router.post('/enquiries', async (req, res) => {
   res.status(201).json({ conversation });
 });
 
-// WhatsApp Inbox (DEMO) & Meta Cloud API readiness
-router.get('/whatsapp/status', (_req, res) => {
+// WhatsApp Cloud API management (Admin & Receptionist)
+router.get('/whatsapp/status', requireAuth, requireRoles('Admin', 'Receptionist'), (_req, res) => {
   res.json(getWhatsAppStatus());
 });
 
-router.get('/whatsapp/verify-live', async (_req, res) => {
+router.get('/whatsapp/verify-live', requireAuth, requireRoles('Admin', 'Receptionist'), async (_req, res) => {
   try {
     const result = await checkWhatsAppLiveConnection();
     res.status(result.connected ? 200 : 400).json(result);
@@ -540,7 +853,7 @@ router.get('/whatsapp/verify-live', async (_req, res) => {
   }
 });
 
-router.post('/whatsapp/send-test', async (req, res) => {
+router.post('/whatsapp/send-test', requireAuth, requireRoles('Admin', 'Receptionist'), async (req: AuthRequest, res) => {
   const schema = z.object({
     phone: z
       .string()
@@ -574,7 +887,7 @@ router.post('/whatsapp/send-test', async (req, res) => {
         ? await sendWhatsAppTemplateMessage(digits, 'hello_world', 'en_US')
         : await sendWhatsAppTextMessage(digits, parsed.data.text!);
 
-    const role = parseRole(req.header('x-demo-role'));
+    const role = req.staffUser!.role;
     const recordedText =
       parsed.data.mode === 'template'
         ? '[Template: hello_world] Welcome and congratulations! This message demonstrates your ability to send a WhatsApp message notification from the Cloud API.'
@@ -827,14 +1140,14 @@ router.post('/whatsapp/webhook', async (req, res) => {
   }
 });
 
-router.get('/conversations', (_req, res) => {
+router.get('/conversations', requireAuth, requireRoles('Admin', 'Receptionist'), (_req, res) => {
   res.json({
     conversations: getDb().conversations,
     whatsappStatus: getWhatsAppStatus(),
   });
 });
 
-router.patch('/conversations/:id', async (req, res) => {
+router.patch('/conversations/:id', requireAuth, requireRoles('Admin', 'Receptionist'), async (req: AuthRequest, res) => {
   const patchSchema = z.object({
     status: z.enum(['Open', 'Pending', 'Assigned', 'Resolved']).optional(),
     assignedTo: z.string().trim().max(80).optional(),
@@ -846,8 +1159,7 @@ router.patch('/conversations/:id', async (req, res) => {
     res.status(400).json({ error: 'Invalid conversation update.' });
     return;
   }
-  const role = parseRole(req.header('x-demo-role'));
-  const conversation = updateConversation(req.params.id, parsed.data, role);
+  const conversation = updateConversation(req.params.id, parsed.data, req.staffUser!.role);
   if (!conversation) {
     res.status(404).json({ error: 'Conversation not found.' });
     return;
@@ -856,7 +1168,7 @@ router.patch('/conversations/:id', async (req, res) => {
   res.json({ conversation });
 });
 
-router.post('/conversations/:id/messages', async (req, res) => {
+router.post('/conversations/:id/messages', requireAuth, requireRoles('Admin', 'Receptionist'), async (req: AuthRequest, res) => {
   const msgSchema = z.object({
     text: z.string().trim().min(1).max(1000),
     sender: z.enum(['staff', 'patient']).default('staff'),
@@ -887,10 +1199,10 @@ router.post('/conversations/:id/messages', async (req, res) => {
     }
   }
 
-  const role = parseRole(req.header('x-demo-role'));
+  const role = req.staffUser!.role;
   const name =
     parsed.data.senderName ||
-    (parsed.data.sender === 'staff' ? `${role} (Front Desk)` : existing.contactName);
+    (parsed.data.sender === 'staff' ? req.staffUser!.fullName : existing.contactName);
   const conversation = appendConversationMessage(
     req.params.id,
     parsed.data.sender,
@@ -936,6 +1248,140 @@ router.post('/chat', async (req, res) => {
         : `EyeCare AI encountered an error: ${message}`,
     });
   }
+});
+
+function getTomorrowClinicISO(): string {
+  const nowIst = new Date(Date.now() + 5.5 * 60 * 60 * 1000);
+  nowIst.setUTCDate(nowIst.getUTCDate() + 1);
+  return nowIst.toISOString().slice(0, 10);
+}
+
+function isValidCronSecret(req: import('express').Request): boolean {
+  const expected = process.env.REMINDER_CRON_SECRET?.trim();
+  if (!expected) return false;
+  const headerSecret = req.header('x-cron-secret')?.trim();
+  const authHeader = req.header('authorization') || '';
+  const bearer = authHeader.toLowerCase().startsWith('bearer ') ? authHeader.slice(7).trim() : '';
+  const provided = headerSecret || bearer;
+  if (!provided) return false;
+  const a = Buffer.from(provided, 'utf-8');
+  const b = Buffer.from(expected, 'utf-8');
+  if (a.length !== b.length) return false;
+  return crypto.timingSafeEqual(a, b);
+}
+
+// Automated or manual next-day appointment reminders (Admin/Receptionist OR REMINDER_CRON_SECRET)
+router.post('/reminders/send', async (req, res) => {
+  let actorRole: 'Admin' | 'Receptionist' = 'Admin';
+  if (!isValidCronSecret(req)) {
+    const authResult = resolveAuthenticatedStaff(req, findStaffUserById);
+    if (!authResult.user) {
+      res.status(authResult.status || 401).json({ error: authResult.error || 'Authentication required.' });
+      return;
+    }
+    if (authResult.user.role !== 'Admin' && authResult.user.role !== 'Receptionist') {
+      res.status(403).json({ error: 'Only Admins or Receptionists can send reminders.' });
+      return;
+    }
+    actorRole = authResult.user.role;
+  }
+
+  const schema = z.object({
+    targetDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+  });
+  const parsed = schema.safeParse(req.body || {});
+  if (!parsed.success) {
+    res.status(400).json({ error: 'Use YYYY-MM-DD format for targetDate.' });
+    return;
+  }
+
+  const targetDate = parsed.data.targetDate || getTomorrowClinicISO();
+  const marker = `[Reminder sent ${targetDate}]`;
+  const db = getDb();
+  const waStatus = getWhatsAppStatus();
+  const settings = db.settings;
+
+  const candidates = db.appointments.filter(
+    (a) => a.date === targetDate && a.status === 'Confirmed'
+  );
+
+  let sent = 0;
+  let skippedAlreadySent = 0;
+  let skippedOptOut = 0;
+  let failed = 0;
+
+  for (const apt of candidates) {
+    if (apt.notes && apt.notes.includes(marker)) {
+      skippedAlreadySent += 1;
+      continue;
+    }
+    const optedIn =
+      apt.bookingSource === 'WhatsApp' ||
+      Boolean(apt.notes && apt.notes.includes('[WhatsApp updates opted in]'));
+    if (!optedIn) {
+      skippedOptOut += 1;
+      continue;
+    }
+
+    const patient = db.patients.find((p) => p.id === apt.patientId);
+    if (!patient || !patient.phone) {
+      failed += 1;
+      continue;
+    }
+    const doctor = db.doctors.find((d) => d.id === apt.doctorId);
+    const doctorName = doctor?.fullName || 'our doctor';
+    const message = `Reminder from ${settings.clinicName}: Your appointment (${apt.id}) with ${doctorName} is scheduled for ${apt.date} at ${apt.time}.\n\nClinic: ${settings.address}, ${settings.city}\nReply STOP to unsubscribe or call ${settings.phone} to reschedule.`;
+
+    try {
+      const dispatch = await sendAppointmentWhatsAppNotification({
+        kind: 'reminder',
+        toPhone: patient.phone,
+        patientName: patient.fullName,
+        appointmentId: apt.id,
+        doctorName,
+        date: apt.date,
+        time: apt.time,
+        clinicName: settings.clinicName,
+        fallbackText: message,
+      });
+
+      upsertWhatsAppOutboundMessage({
+        phone: patient.phone,
+        contactName: patient.fullName,
+        text: waStatus.mode === 'LIVE' ? message : `[DEMO Reminder] ${message}`,
+        role: actorRole,
+        senderName:
+          waStatus.mode === 'LIVE'
+            ? dispatch.usedTemplate
+              ? 'EyeCare AI (Reminder Template)'
+              : 'EyeCare AI (Reminder)'
+            : 'EyeCare AI (DEMO Reminder)',
+      });
+
+      const updatedNotes = [apt.notes?.trim(), marker].filter(Boolean).join(' · ');
+      updateAppointment(apt.id, { notes: updatedNotes }, actorRole);
+      sent += 1;
+    } catch (err) {
+      console.error(
+        `[WhatsApp reminder] Failed for ${apt.id}:`,
+        err instanceof Error ? err.message : err
+      );
+      failed += 1;
+    }
+  }
+
+  if (!(await commitDb(res))) return;
+
+  res.json({
+    ok: true,
+    mode: waStatus.mode,
+    targetDate,
+    totalConfirmed: candidates.length,
+    sent,
+    skippedAlreadySent,
+    skippedOptOut,
+    failed,
+  });
 });
 
 export default router;

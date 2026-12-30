@@ -152,6 +152,17 @@ export interface AuditLogEntry {
   summary: string;
 }
 
+export interface StaffUser {
+  id: string;
+  email: string;
+  fullName: string;
+  role: Extract<UserRole, 'Admin' | 'Receptionist' | 'Doctor'>;
+  passwordHash: string;
+  doctorId?: string;
+  active: boolean;
+  createdAt: string;
+}
+
 export interface AppDatabase {
   isDemoData: true;
   version: number;
@@ -162,6 +173,7 @@ export interface AppDatabase {
   appointments: Appointment[];
   conversations: WhatsAppConversation[];
   auditLogs: AuditLogEntry[];
+  staffUsers?: StaffUser[];
 }
 
 export interface ChatMessagePayload {
@@ -195,6 +207,13 @@ export interface WhatsAppIntegrationStatus {
   phoneNumberIdConfigured: boolean;
   accessTokenConfigured: boolean;
   verifyTokenConfigured: boolean;
+  appSecretConfigured?: boolean;
+  templatesConfigured?: {
+    confirmed: boolean;
+    rescheduled: boolean;
+    cancelled: boolean;
+    reminder: boolean;
+  };
   apiVersion: string;
   message: string;
 }

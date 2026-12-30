@@ -10,6 +10,7 @@ import type {
   ConversationMessage,
   Doctor,
   Patient,
+  StaffUser,
   WhatsAppConversation,
 } from './types.ts';
 
@@ -97,7 +98,7 @@ export async function loadAppDatabaseFromPostgres(): Promise<AppDatabase | null>
     return null;
   }
 
-  const [metaRes, doctorsRes, patientsRes, appointmentsRes, convsRes, msgsRes, auditRes] =
+  const [metaRes, doctorsRes, patientsRes, appointmentsRes, convsRes, msgsRes, auditRes, staffRes] =
     await Promise.all([
       db.query('SELECT * FROM app_meta WHERE id = 1'),
       db.query('SELECT * FROM doctors ORDER BY id ASC'),
@@ -106,6 +107,7 @@ export async function loadAppDatabaseFromPostgres(): Promise<AppDatabase | null>
       db.query('SELECT * FROM whatsapp_conversations ORDER BY last_message_at DESC, id DESC'),
       db.query('SELECT * FROM whatsapp_messages ORDER BY timestamp ASC, id ASC'),
       db.query('SELECT * FROM audit_logs ORDER BY timestamp DESC LIMIT 200'),
+      db.query('SELECT * FROM staff_users ORDER BY created_at ASC'),
     ]);
 
   const s = settingsRes.rows[0];
@@ -211,6 +213,17 @@ export async function loadAppDatabaseFromPostgres(): Promise<AppDatabase | null>
     summary: r.summary,
   }));
 
+  const staffUsers: StaffUser[] = staffRes.rows.map((r) => ({
+    id: r.id,
+    email: r.email,
+    fullName: r.full_name,
+    role: r.role,
+    passwordHash: r.password_hash,
+    doctorId: r.doctor_id || undefined,
+    active: Boolean(r.active),
+    createdAt: toIso(r.created_at),
+  }));
+
   return {
     isDemoData: true,
     version: meta ? Number(meta.version || 1) : 1,
@@ -221,6 +234,7 @@ export async function loadAppDatabaseFromPostgres(): Promise<AppDatabase | null>
     appointments,
     conversations,
     auditLogs,
+    staffUsers,
   };
 }
 
@@ -552,6 +566,59 @@ export async function persistConversationPg(
     await client.query('BEGIN');
     await execUpsertConversation(client, conversation);
     if (newMessage) await execInsertMessage(client, conversation.id, newMessage);
+    if (audit) await execInsertAudit(client, audit);
+    await client.query('COMMIT');
+  } catch (err) {
+    await client.query('ROLLBACK');
+    throw err;
+  } finally {
+    client.release();
+  }
+}
+
+export async function persistStaffUserPg(
+  user: StaffUser,
+  audit?: AuditLogEntry
+): Promise<void> {
+  const client = await getPool().connect();
+  try {
+    await client.query('BEGIN');
+    await client.query(
+      `INSERT INTO staff_users (id, email, full_name, role, password_hash, doctor_id, active, created_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+       ON CONFLICT (id) DO UPDATE SET
+         email = EXCLUDED.email,
+         full_name = EXCLUDED.full_name,
+         role = EXCLUDED.role,
+         password_hash = EXCLUDED.password_hash,
+         doctor_id = EXCLUDED.doctor_id,
+         active = EXCLUDED.active`,
+      [
+        user.id,
+        user.email.toLowerCase(),
+        user.fullName,
+        user.role,
+        user.passwordHash,
+        user.doctorId ?? null,
+        user.active,
+        user.createdAt,
+      ]
+    );
+    if (audit) await execInsertAudit(client, audit);
+    await client.query('COMMIT');
+  } catch (err) {
+    await client.query('ROLLBACK');
+    throw err;
+  } finally {
+    client.release();
+  }
+}
+
+export async function deleteStaffUserPg(id: string, audit?: AuditLogEntry): Promise<void> {
+  const client = await getPool().connect();
+  try {
+    await client.query('BEGIN');
+    await client.query('DELETE FROM staff_users WHERE id = $1', [id]);
     if (audit) await execInsertAudit(client, audit);
     await client.query('COMMIT');
   } catch (err) {

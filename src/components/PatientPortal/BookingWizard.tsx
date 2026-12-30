@@ -25,6 +25,7 @@ interface BookingWizardProps {
   initialDoctorId?: string;
   onSuccess: (appointment: Appointment, patient: Patient) => Promise<void>;
   onViewMyAppointments: () => void;
+  onOpenPrivacy?: () => void;
 }
 
 const STEP_LABELS = [
@@ -44,6 +45,7 @@ export function BookingWizard({
   initialDoctorId,
   onSuccess,
   onViewMyAppointments,
+  onOpenPrivacy,
 }: BookingWizardProps) {
   const { showToast } = useToast();
   const today = getTodayISO();
@@ -69,6 +71,7 @@ export function BookingWizard({
     dateOfBirth: '1990-05-15',
     notes: '',
   });
+  const [whatsappConsent, setWhatsappConsent] = useState(false);
   const [formError, setFormError] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [confirmed, setConfirmed] = useState<{ appointment: Appointment; patient: Patient } | null>(
@@ -149,7 +152,13 @@ export function BookingWizard({
         phone: patientForm.phone.trim(),
         email: patientForm.email.trim(),
         dateOfBirth: patientForm.dateOfBirth,
-        notes: patientForm.notes.trim() || undefined,
+        notes:
+          [
+            patientForm.notes.trim(),
+            whatsappConsent ? '[WhatsApp updates opted in]' : '',
+          ]
+            .filter(Boolean)
+            .join(' · ') || undefined,
         bookingSource: 'Website',
       });
       setConfirmed(res);
@@ -167,6 +176,7 @@ export function BookingWizard({
   const startOver = () => {
     setConfirmed(null);
     setSelectedTime('');
+    setWhatsappConsent(false);
     setStep(1);
   };
 
@@ -431,7 +441,7 @@ export function BookingWizard({
             <div>
               <h2 className="text-xl font-bold text-slate-900">5. Patient Information</h2>
               <p className="text-sm text-slate-500 mt-1">
-                Minimal contact details for appointment confirmation. Do not use real health records in demo mode.
+                Minimal contact details used solely to schedule and confirm your visit.
               </p>
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -464,7 +474,7 @@ export function BookingWizard({
                   required
                   value={patientForm.email}
                   onChange={(e) => setPatientForm({ ...patientForm, email: e.target.value })}
-                  placeholder="you@demo.local"
+                  placeholder="name@example.com"
                   className="w-full h-11 px-3 rounded-lg border border-slate-200 text-sm"
                 />
               </div>
@@ -552,6 +562,34 @@ export function BookingWizard({
                   {formatCurrency(selectedDoctor.consultationFee)}
                 </span>
               </div>
+            </div>
+            <div className="space-y-3 rounded-xl border border-slate-200 bg-[#F8FAFC] p-4">
+              <label className="flex items-start gap-2.5 cursor-pointer text-xs text-slate-700 leading-relaxed">
+                <input
+                  type="checkbox"
+                  checked={whatsappConsent}
+                  onChange={(e) => setWhatsappConsent(e.target.checked)}
+                  className="mt-0.5 h-4 w-4 rounded border-slate-300 text-[#2563EB] focus:ring-[#2563EB]"
+                />
+                <span>
+                  I agree to receive appointment confirmations, reschedules, and reminders via WhatsApp (reply STOP anytime to opt out).
+                </span>
+              </label>
+              <p className="text-[11px] text-slate-500 leading-relaxed">
+                By confirming, you acknowledge our{' '}
+                {onOpenPrivacy ? (
+                  <button
+                    type="button"
+                    onClick={onOpenPrivacy}
+                    className="font-medium text-[#2563EB] hover:underline"
+                  >
+                    Privacy Policy &amp; Terms
+                  </button>
+                ) : (
+                  'Privacy Policy & Terms'
+                )}
+                . Our online assistant supports scheduling only and does not provide medical advice or diagnosis.
+              </p>
             </div>
             <div className="flex items-center justify-between pt-3 border-t border-slate-100">
               <button
