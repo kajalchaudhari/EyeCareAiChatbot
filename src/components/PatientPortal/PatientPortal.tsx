@@ -147,13 +147,24 @@ export function PatientPortal({
             ))}
           </nav>
 
-          <button
-            type="button"
-            onClick={() => startBooking()}
-            className="px-4 py-2 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-semibold transition-colors whitespace-nowrap shrink-0"
-          >
-            Book Appointment
-          </button>
+          <div className="flex items-center gap-2.5 shrink-0">
+            <button
+              type="button"
+              onClick={onOpenAdmin}
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-medium transition-colors whitespace-nowrap shrink-0"
+            >
+              <ShieldCheck className="w-3.5 h-3.5 text-[#2563EB]" />
+              <span className="hidden sm:inline">Staff Login</span>
+              <span className="sm:hidden">Staff</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => startBooking()}
+              className="px-4 py-2 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-semibold transition-colors whitespace-nowrap shrink-0"
+            >
+              Book Appointment
+            </button>
+          </div>
         </div>
       </header>
 
